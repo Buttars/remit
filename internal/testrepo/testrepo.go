@@ -45,6 +45,9 @@ type Env struct {
 	// Agents maps a tab label to the agent status there; the tab exists while
 	// the key does, and an empty status is a tab with no agent.
 	Agents map[string]string
+	// Restored counts the extra agentless tabs with a label, as herdr leaves
+	// after restoring tabs beside ones opened since.
+	Restored map[string]int
 	// HerdrWorkspaces maps a herdr workspace label to its id; workspace
 	// create adds to it.
 	HerdrWorkspaces map[string]string
@@ -116,13 +119,14 @@ func New(t testing.TB) *Env {
 		}
 	}
 	e := &Env{
-		t:       t,
-		Base:    filepath.Join(tmp, "src"),
-		Store:   state.Store{Root: filepath.Join(tmp, "state")},
-		Agents:  map[string]string{},
-		PRs:     map[int]*FakePR{},
-		Fail:    map[string]bool{},
-		Missing: map[string]bool{},
+		t:        t,
+		Base:     filepath.Join(tmp, "src"),
+		Store:    state.Store{Root: filepath.Join(tmp, "state")},
+		Agents:   map[string]string{},
+		Restored: map[string]int{},
+		PRs:      map[int]*FakePR{},
+		Fail:     map[string]bool{},
+		Missing:  map[string]bool{},
 	}
 	e.Root = filepath.Join(e.Base, "proj")
 	e.Remote = filepath.Join(e.Base, "remote.git")
@@ -195,6 +199,19 @@ func (e *Env) Workspace(name, parent, file, content string) {
 
 // Tab gives workspace name a herdr tab whose agent has status.
 func (e *Env) Tab(name, status string) { e.Agents["ai · proj-"+name] = status }
+
+// RestoredTab gives workspace name another agentless tab with its label.
+func (e *Env) RestoredTab(name string) { e.Restored["ai · proj-"+name]++ }
+
+// TabCount is the number of tabs labelled for workspace name.
+func (e *Env) TabCount(name string) int {
+	label := "ai · proj-" + name
+	n := e.Restored[label]
+	if _, ok := e.Agents[label]; ok {
+		n++
+	}
+	return n
+}
 
 // Log returns the description of every commit in revset, newest first.
 func (e *Env) Log(revset string) []string {
@@ -286,6 +303,11 @@ func (e *Env) herdr(args []string) (string, error) {
 		for label := range e.Agents {
 			tabs = append(tabs, map[string]string{"label": label, "tab_id": "t:" + label})
 		}
+		for label, n := range e.Restored {
+			for i := range n {
+				tabs = append(tabs, map[string]string{"label": label, "tab_id": fmt.Sprintf("r%d:%s", i, label)})
+			}
+		}
 		return result(map[string]any{"tabs": tabs})
 	case "agent list":
 		var agents []map[string]string
@@ -326,7 +348,11 @@ func (e *Env) herdr(args []string) (string, error) {
 			e.Agents[args[3]] = ""
 		}
 	case "tab close":
-		delete(e.Agents, strings.TrimPrefix(args[2], "t:"))
+		if label, ok := strings.CutPrefix(args[2], "t:"); ok {
+			delete(e.Agents, label)
+		} else if _, label, ok := strings.Cut(args[2], ":"); ok && e.Restored[label] > 0 {
+			e.Restored[label]--
+		}
 	case "agent prompt":
 		if !slices.Contains(args, "--wait") {
 			return "", fmt.Errorf("fake herdr: agent prompt without --wait can be silently dropped")

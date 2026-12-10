@@ -39,28 +39,56 @@ func (h Herdr) decode(out string, v any, what string) error {
 	return nil
 }
 
-// Tabs maps every tab's label to its id.
-func (h Herdr) Tabs() (map[string]string, error) {
+type tab struct {
+	ID    string `json:"tab_id"`
+	Label string `json:"label"`
+}
+
+func (h Herdr) tabs() ([]tab, error) {
 	out, err := h.out("tab", "list")
 	if err != nil {
 		return nil, err
 	}
 	var res struct {
-		Tabs []struct {
-			ID    string `json:"tab_id"`
-			Label string `json:"label"`
-		} `json:"tabs"`
+		Tabs []tab `json:"tabs"`
 	}
 	if err := h.decode(out, &res, "tab list"); err != nil {
 		return nil, err
 	}
+	return res.Tabs, nil
+}
+
+// Tabs maps every tab's label to its id, the first one's when several tabs
+// share a label.
+func (h Herdr) Tabs() (map[string]string, error) {
+	all, err := h.tabs()
+	if err != nil {
+		return nil, err
+	}
 	tabs := map[string]string{}
-	for _, t := range res.Tabs {
+	for _, t := range all {
 		if _, dup := tabs[t.Label]; !dup {
 			tabs[t.Label] = t.ID
 		}
 	}
 	return tabs, nil
+}
+
+// TabIDs returns the id of every tab labelled label. herdr restores tabs
+// after a reboot, so a relaunched agent's old tab can come back beside its
+// new one.
+func (h Herdr) TabIDs(label string) ([]string, error) {
+	all, err := h.tabs()
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, t := range all {
+		if t.Label == label {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids, nil
 }
 
 // TabID returns the id of the tab labelled label, or "" when there is none.

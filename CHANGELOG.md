@@ -92,6 +92,9 @@ will follow semver once the first one ships.
   shell hook is on. The hook started a nested `devenv shell` at the tab's first
   prompt, and the session command was lost to it. The session now runs in
   `devenv shell` itself.
+- A tab herdr restored after a reboot no longer stays open beside its
+  task's relaunched agent: opening an agent tab closes any tab with the same
+  label, and removing a workspace closes all of them.
 - Landing targets trunk's own bookmark, not a merged one beside it.
 - watchd writes its own errors to the debug log.
 - A state record that does not parse is skipped instead of stalling watchd
