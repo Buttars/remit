@@ -527,3 +527,83 @@ func TestMergedDeletesTheBranchFromTheRemote(t *testing.T) {
 		t.Fatalf("merged branch still on the remote at %s", got)
 	}
 }
+
+// emptyWorkspace adds workspace name on parent whose bookmark holds only an
+// empty, undescribed commit, as a task that changed only td leaves it.
+func emptyWorkspace(e *testrepo.Env, name, parent string) {
+	e.JJ("workspace", "add", "--name", name, "-r", parent, e.WS(name))
+	e.Sh(e.WS(name), "jj", "bookmark", "create", name, "-r", "@")
+	e.Sh(e.WS(name), "jj", "new")
+}
+
+func TestEmptyBookmarkLandsAsNoOp(t *testing.T) {
+	e := testrepo.New(t)
+	emptyWorkspace(e, "e1", "master")
+	e.Tab("e1", "idle")
+	l := lander(e)
+
+	if err := l.Land("e1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.PRs) != 0 || len(e.Called("jj", "git push")) != 0 {
+		t.Fatal("pushed or opened a PR for a bookmark with nothing to land")
+	}
+	if got := e.Log(`bookmarks(exact:"e1")`); len(got) != 0 || exists(e.WS("e1")) {
+		t.Fatalf("bookmark e1 = %v, workspace exists = %v; want both gone", got, exists(e.WS("e1")))
+	}
+	if got := e.Called("herdr", "tab close"); len(got) != 1 {
+		t.Fatalf("tab closes = %v", got)
+	}
+	if got := e.Called("herdr", "nothing to land"); len(got) != 1 {
+		t.Fatalf("notifications = %v, want one saying nothing to land", e.Called("herdr", "notification"))
+	}
+	if !e.Store.Landed(e.Root, "e1") {
+		t.Fatal("e1 not marked landed")
+	}
+	if err := l.Land("e1"); err != nil {
+		t.Fatalf("landing it again: %v", err)
+	}
+}
+
+func TestStackedLandsAfterEmptyParent(t *testing.T) {
+	e := testrepo.New(t)
+	emptyWorkspace(e, "e1", "master")
+	e.Workspace("s2", "e1", "s2.txt", "two\n")
+	e.Tab("e1", "idle")
+	e.Tab("s2", "idle")
+	l := lander(e)
+
+	if err := l.Land("s2"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.PRs) != 0 {
+		t.Fatal("stacked bookmark opened a PR before its parent landed")
+	}
+	if err := l.Land("e1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.PRs) != 1 {
+		t.Fatalf("PRs = %d, want s2's", len(e.PRs))
+	}
+	if got := e.Log(`::bookmarks(exact:"s2") ~ ::master`); !slices.Equal(got, []string{"s2 work"}) {
+		t.Fatalf("s2 lands with %v, want only its own commit", got)
+	}
+	if w, _ := e.Store.LoadWaiting(e.Root, "s2"); w != nil {
+		t.Fatalf("s2 still waiting: %+v", w)
+	}
+}
+
+func TestBookmarkWithOneChangeStillOpensPR(t *testing.T) {
+	e := testrepo.New(t)
+	e.Workspace("w1", "master", "w1.txt", "one\n")
+	e.Sh(e.WS("w1"), "jj", "describe", "-m", "w1 empty")
+	e.Sh(e.WS("w1"), "jj", "new")
+	l := lander(e)
+
+	if err := l.Land("w1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.PRs) != 1 || e.RemoteHead("w1") == "" {
+		t.Fatalf("PRs = %d, pushed = %v; want w1 pushed with a PR", len(e.PRs), e.RemoteHead("w1") != "")
+	}
+}

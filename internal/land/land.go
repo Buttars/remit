@@ -151,6 +151,18 @@ func (l *Lander) Land(name string) error {
 		return nil
 	}
 
+	from := "trunk()"
+	if waiting != nil && waiting.Base != "" {
+		from = waiting.Base
+	}
+	// jj refuses to push commits without a description, which a bookmark of
+	// only empty commits usually is; there is nothing to push anyway.
+	if work, err := r.JJ.Has(from + ".." + b + " ~ empty()"); err != nil {
+		return err
+	} else if !work {
+		return l.landNothing(name)
+	}
+
 	trunk, remote, err := r.JJ.Trunk()
 	if err != nil {
 		l.ask(name, "not landed: "+err.Error()+"; fix it, then run 'remit land "+name+"'")
@@ -218,6 +230,27 @@ func (l *Lander) pushToTrunk(name, trunk, remote string, in jj.JJ, rebaseOp stri
 		return err
 	}
 	l.notify(name, "pushed to "+trunk)
+	l.LandWaiting(name)
+	return r.Finish(name)
+}
+
+// landNothing lands NAME, whose commits change no files, without a push or a
+// PR: as if it had merged at once.
+func (l *Lander) landNothing(name string) error {
+	r := l.Repo
+	if err := l.recordBases(name); err != nil {
+		return err
+	}
+	if err := r.Store.DeleteWaiting(r.Root, name); err != nil {
+		return err
+	}
+	if err := r.Store.MarkLanded(r.Root, name); err != nil {
+		return err
+	}
+	if err := r.DropBookmark(name); err != nil {
+		return err
+	}
+	l.notify(name, "nothing to land: its commits change no files; bookmark dropped")
 	l.LandWaiting(name)
 	return r.Finish(name)
 }

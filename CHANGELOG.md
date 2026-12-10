@@ -83,6 +83,9 @@ will follow semver once the first one ships.
 
 ### Fixed
 
+- A bookmark whose commits change no files, as a task that only changed td
+  leaves it, lands as a no-op: no push or PR, its bookmark and workspace go,
+  and the bookmarks stacked on it land. It used to fail to push forever.
 - A session in a workspace with both `.envrc` and `devenv.nix` starts. Its tab
   now carries devenv's hook guard, so an allowed `devenv.nix` no longer starts
   a nested `devenv shell` that loses the session command. A failing
