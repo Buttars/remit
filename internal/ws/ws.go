@@ -202,12 +202,18 @@ func (r *Repo) Remove(name string) error {
 	return r.CloseTab(name)
 }
 
+// CloseTab closes every tab labelled for NAME.
 func (r *Repo) CloseTab(name string) error {
-	tab, err := r.Herdr.TabID(r.TabLabel(name))
-	if err != nil || tab == "" {
+	tabs, err := r.Herdr.TabIDs(r.TabLabel(name))
+	if err != nil {
 		return err
 	}
-	return r.Herdr.CloseTab(tab)
+	for _, tab := range tabs {
+		if err := r.Herdr.CloseTab(tab); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Create adds workspace NAME with bookmark NAME and opens an agent tab there.
@@ -330,7 +336,8 @@ func usesDirenv(inUse []envTool) bool {
 // re-entering a shell the user just left, so the hook stays out of the tab.
 // direnv loads into the tab's shell itself, so a workspace with .envrc is
 // left to it, with the guard still set: an allowed devenv.nix would start the
-// hook's nested shell there too.
+// hook's nested shell there too. Any tab left with NAME's label is closed
+// first, so that one remains.
 func (r *Repo) openAgentTab(where herdr.Where, name, agent string, env []string, focus bool) error {
 	dir := r.Dir(name)
 	held, inUse, err := r.envCheck(name)
@@ -350,6 +357,9 @@ func (r *Repo) openAgentTab(where herdr.Where, name, agent string, env []string,
 		case !errors.Is(err, exec.ErrNotFound):
 			return err
 		}
+	}
+	if err := r.CloseTab(name); err != nil {
+		return err
 	}
 	return r.Herdr.OpenAgentTab(where, dir, r.TabLabel(name), agent, env, focus)
 }
