@@ -21,6 +21,8 @@ func translate(args []string) (out []string, task string, err error) {
 		out = append([]string{"run"}, rest...)
 	case "land", "done", "pickup", "prune", "status", "doctor", "log", "watchd":
 		out = args
+	case "whoami":
+		return nil, "", usagef("ai-ws whoami is removed: remit doctor shows the account this repo is handled as")
 	case "session-exec":
 		out = append([]string{"internal", "session-exec"}, rest...)
 	case "tell":

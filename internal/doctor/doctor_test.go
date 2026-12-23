@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,17 +32,26 @@ func spec(id, status string, labels ...string) td.Task {
 
 func run(t *testing.T, arrange func(s *setup)) []doctor.Finding {
 	t.Helper()
+	return report(t, arrange).Findings
+}
+
+func report(t *testing.T, arrange func(s *setup)) doctor.Report {
+	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	e := testrepo.New(t)
 	e.Deps = map[string][]string{}
 	s := &setup{e: e, harness: "claude"}
 	arrange(s)
-	fs, err := doctor.Check(doctor.Env{R: e.Runner(), Repo: e.Repo(), Tasks: td.TD{R: e.Runner(), Dir: e.Root},
-		Cfg: s.cfg, CfgErr: s.cfgErr, Harness: s.harness})
+	rep, err := doctor.Check(doctor.Env{R: e.Runner(), Repo: e.Repo(), Tasks: td.TD{R: e.Runner(), Dir: e.Root},
+		Cfg: s.cfg, CfgErr: s.cfgErr, Harness: s.harness, Version: "1.2.3"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fs
+	return rep
+}
+
+func head(e *testrepo.Env, name string) string {
+	return strings.TrimSpace(e.JJ("log", "--no-graph", "--ignore-working-copy", "-r", name, "-T", "commit_id"))
 }
 
 func TestChecks(t *testing.T) {
@@ -162,6 +173,73 @@ func TestChecks(t *testing.T) {
 			s.cfg.Agents = map[string]map[string]config.Session{"plan": {"claude": {}}}
 		}, false},
 
+		{"PR without a session", doctor.KindPRNoSession, "b", func(t *testing.T, s *setup) {
+			s.e.Workspace("b", "master", "b.txt", "b\n")
+			s.e.PRs[1] = &testrepo.FakePR{Number: 1, Branch: "b", State: "OPEN", Head: head(s.e, "b")}
+			s.e.Tasks = []td.Task{spec("td-1", "closed", "bookmark:b")}
+		}, true},
+		{"PR with a session", doctor.KindPRNoSession, "b", func(t *testing.T, s *setup) {
+			s.e.Workspace("b", "master", "b.txt", "b\n")
+			s.e.Tab("b", "idle")
+			s.e.PRs[1] = &testrepo.FakePR{Number: 1, Branch: "b", State: "OPEN", Head: head(s.e, "b")}
+			s.e.Tasks = []td.Task{spec("td-1", "closed", "bookmark:b")}
+		}, false},
+		{"PR while herdr is down", doctor.KindPRNoSession, "b", func(t *testing.T, s *setup) {
+			s.e.Workspace("b", "master", "b.txt", "b\n")
+			s.e.PRs[1] = &testrepo.FakePR{Number: 1, Branch: "b", State: "OPEN", Head: head(s.e, "b")}
+			s.e.Tasks = []td.Task{spec("td-1", "closed", "bookmark:b")}
+			s.e.Fail["herdr"] = true
+		}, false},
+
+		{"closed, not landed", doctor.KindNotLanded, "b", func(t *testing.T, s *setup) {
+			s.e.Workspace("b", "master", "b.txt", "b\n")
+			s.e.Tab("b", "idle")
+			s.e.Tasks = []td.Task{spec("td-1", "closed", "bookmark:b")}
+		}, true},
+		{"closed and landed", doctor.KindNotLanded, "b", func(t *testing.T, s *setup) {
+			s.e.Workspace("b", "master", "b.txt", "b\n")
+			s.e.Tab("b", "idle")
+			s.e.Tasks = []td.Task{spec("td-1", "closed", "bookmark:b")}
+			if err := s.e.Store.MarkLanded(s.e.Root, "b"); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+
+		{"stale: bookmark gone", doctor.KindStale, "b", func(t *testing.T, s *setup) {
+			s.e.Workspace("b", "master", "b.txt", "b\n")
+			s.e.Tab("b", "idle")
+			s.e.JJ("bookmark", "delete", "b")
+		}, true},
+		{"stale: no task and no tab", doctor.KindStale, "b", func(t *testing.T, s *setup) {
+			s.e.Workspace("b", "master", "b.txt", "b\n")
+		}, true},
+		{"workspace in use", doctor.KindStale, "b", func(t *testing.T, s *setup) {
+			s.e.Workspace("b", "master", "b.txt", "b\n")
+			s.e.Tab("b", "working")
+			s.e.Tasks = []td.Task{spec("td-1", "in_progress", "bookmark:b")}
+		}, false},
+
+		{"no workspace", doctor.KindNoWorkspace, "td-1", func(t *testing.T, s *setup) {
+			s.e.JJ("bookmark", "create", "b", "-r", "master")
+			s.e.Tasks = []td.Task{spec("td-1", "in_progress", "bookmark:b")}
+		}, true},
+		{"no workspace, in review", doctor.KindNoWorkspace, "td-1", func(t *testing.T, s *setup) {
+			s.e.JJ("bookmark", "create", "b", "-r", "master")
+			s.e.Tasks = []td.Task{spec("td-1", "in_review", "bookmark:b")}
+		}, true},
+		{"workspace present", doctor.KindNoWorkspace, "td-1", func(t *testing.T, s *setup) {
+			s.e.Workspace("b", "master", "b.txt", "b\n")
+			s.e.Tasks = []td.Task{spec("td-1", "in_review", "bookmark:b")}
+		}, false},
+
+		{"forge account unresolved", doctor.KindForgeAccount, "forge account", func(t *testing.T, s *setup) {
+			s.e.JJ("config", "unset", "--repo", "ai-ws.github-login")
+		}, true},
+		{"forge account without a token", doctor.KindForgeAccount, "forge account me", func(t *testing.T, s *setup) {
+			s.e.Fail["gh auth"] = true
+		}, true},
+		{"forge account resolved", doctor.KindForgeAccount, "", func(t *testing.T, s *setup) {}, false},
+
 		{"invalid max-agents", doctor.KindMaxAgents, "ai-ws.max-agents", func(t *testing.T, s *setup) {
 			s.e.JJ("config", "set", "--repo", "ai-ws.max-agents", "lots")
 		}, true},
@@ -229,21 +307,57 @@ func TestCorruptRecord(t *testing.T) {
 	}
 }
 
+func TestContext(t *testing.T) {
+	rep := report(t, func(s *setup) { s.harness = "opencode" })
+	want := doctor.Context{Repo: "proj", Account: "me", Version: "1.2.3", Adapters: doctor.Adapters{
+		Tasks: "td", Multiplexer: "herdr", Forge: "github", Harness: "opencode", Environment: []string{"direnv", "devenv"}}}
+	if !reflect.DeepEqual(rep.Context, want) {
+		t.Fatalf("context = %+v, want %+v", rep.Context, want)
+	}
+	rep = report(t, func(s *setup) { s.e.JJ("config", "unset", "--repo", "ai-ws.github-login") })
+	if rep.Context.Account != "?" {
+		t.Fatalf("account = %q, want ? when it can't be resolved", rep.Context.Account)
+	}
+}
+
 func TestOutput(t *testing.T) {
-	fs := []doctor.Finding{{Kind: doctor.KindMissingDep, Subject: "td-1", Message: "depends on td-9", Fix: "td dep rm td-1 td-9"}}
+	ctx := doctor.Context{Repo: "proj", Account: "me", Version: "1.2.3", Adapters: doctor.Adapters{
+		Tasks: "td", Multiplexer: "herdr", Forge: "github", Harness: "claude", Environment: []string{"direnv", "devenv"}}}
+	header := "repo: proj\nadapters: tasks td, multiplexer herdr, forge github, harness claude, environment direnv and devenv\naccount: me\nversion: 1.2.3\n\n"
+	rep := doctor.Report{Context: ctx, Findings: []doctor.Finding{{Kind: doctor.KindMissingDep, Subject: "td-1", Message: "depends on td-9", Fix: "td dep rm td-1 td-9"}}}
 	var b bytes.Buffer
-	if err := doctor.Print(&b, fs); err != nil {
+	if err := doctor.Print(&b, rep); err != nil {
 		t.Fatal(err)
 	}
-	if want := "td-1: depends on td-9\n  fix: td dep rm td-1 td-9\n"; b.String() != want {
+	if want := header + "td-1: depends on td-9\n  fix: td dep rm td-1 td-9\n"; b.String() != want {
 		t.Fatalf("Print = %q, want %q", b.String(), want)
 	}
-	out, err := json.Marshal(fs)
+	b.Reset()
+	if err := doctor.Print(&b, doctor.Report{Context: ctx}); err != nil {
+		t.Fatal(err)
+	}
+	if want := header + "no findings\n"; b.String() != want {
+		t.Fatalf("Print = %q, want %q", b.String(), want)
+	}
+	out, err := json.Marshal(rep)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `[{"kind":"missing-dep","subject":"td-1","message":"depends on td-9","fix":"td dep rm td-1 td-9"}]`; string(out) != want {
-		t.Fatalf("JSON = %s", out)
+	want := `{"context":{"repo":"proj","adapters":{"tasks":"td","multiplexer":"herdr","forge":"github","harness":"claude","environment":["direnv","devenv"]},"account":"me","version":"1.2.3"},` +
+		`"findings":[{"kind":"missing-dep","subject":"td-1","message":"depends on td-9","fix":"td dep rm td-1 td-9"}]}`
+	if string(out) != want {
+		t.Fatalf("JSON = %s\nwant %s", out, want)
+	}
+}
+
+func TestNoFindingsIsAnEmptyJSONArray(t *testing.T) {
+	rep := report(t, func(s *setup) {})
+	out, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"findings":[]`) {
+		t.Fatalf("JSON = %s, want an empty findings array", out)
 	}
 }
 

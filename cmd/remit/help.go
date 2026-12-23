@@ -110,31 +110,40 @@ trunk yet, and exits 0 saying so.`},
 		detail: `Removes workspaces whose bookmark reached trunk, was deleted, or whose PR merged,
 and starts following any open PR it finds for a bookmark. watchd does the same
 on its own, except for deleted bookmarks.`},
-	{name: "status", usage: "", stage: stageOperate,
+	{name: "status", usage: "[WORK] [--json]", stage: stageOperate,
 		summary: "one row per workspace: bookmark, tasks, session, PR and CI",
-		max:     0, run: statusCmd,
-		detail: `Flags a PR without a session, a bookmark whose tasks are all closed but that has
-not landed, a stale workspace (bookmark gone, on trunk or merged, or no task and
-no tab), and an open task whose bookmark has no workspace. A column it can't
-read (herdr down, no network) shows ?.`},
+		flags:   flags{"--json": false}, max: 1, run: statusCmd,
+		detail: `Then a row for each bookmark with an unfinished task but no workspace (agent: no
+workspace), and one, bookmark -, for tasks worked outside remit (agent: outside
+remit). With WORK it prints that one row. A column it can't read (herdr down, no
+network) shows ?.
+
+It shows state only: remit doctor reports what is wrong. --json prints a JSON
+array of {bookmark, tasks: [{id, status}], agent, pr, ci}.`},
 	{name: "doctor", usage: "[--json]", stage: stageOperate,
 		summary: "every finding in this repo and Remit's setup, each with its fix",
 		flags:   flags{"--json": false}, max: 0, raw: true, run: doctorCmd,
-		detail: `One finding per problem, with its subject, what is wrong and its fix: a command
-when the fix is mechanical, else the decision to make.
+		detail: `It opens with the context it resolved: the repo, the adapter serving each seam,
+the GitHub account the repo is handled as, and Remit's version. Then one finding
+per problem, with its subject, what is wrong and its fix: a command when the fix
+is mechanical, else the decision to make.
 
 Tasks: not specified, an unknown or duplicate agent: label, a bookmark: label
 whose bookmark is gone, an open, in-progress or blocked task whose bookmark has
-no live session, in review without a bookmark, a missing dependency, a repo:
-label Remit doesn't know, dependencies on separate branches. Config: config.json
-does not parse, $HERDR_AGENT or a configured harness Remit doesn't know (claude,
-opencode), an agent without settings for $HERDR_AGENT's harness, an invalid
-ai-ws.max-agents. State: a record that does not parse, which Remit skips.
-Workspaces: a dev shell Remit didn't allow because its .envrc or devenv files
-differ from trunk().
+no live session, an unfinished task whose bookmark has no workspace, a missing
+dependency, a repo: label Remit doesn't know, dependencies on separate branches.
+Workspaces: an open PR with no session in its tab, a bookmark whose tasks are
+all closed but that has not landed, a stale workspace (bookmark gone, on trunk or
+merged, or no task and no tab), a dev shell Remit didn't allow because its
+.envrc or devenv files differ from trunk(). Config: config.json does not parse,
+$HERDR_AGENT or a configured harness Remit doesn't know (claude, opencode), an
+agent without settings for $HERDR_AGENT's harness, an invalid ai-ws.max-agents,
+a GitHub account it can't resolve or gh has no token for. State: a record that
+does not parse, which Remit skips.
 
-It changes nothing, and exits 1 when it finds anything. --json prints a JSON
-array of {kind, subject, message, fix}.`},
+It changes nothing, and exits 1 when it finds anything. --json prints
+{context: {repo, adapters, account, version}, findings: [{kind, subject,
+message, fix}]}.`},
 	{name: "log", usage: "[-f]", stage: stageOperate,
 		summary: "print the debug log, or follow it with -f",
 		flags:   flags{"-f": false}, max: 0, raw: true, run: logCmd,
