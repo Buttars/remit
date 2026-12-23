@@ -72,7 +72,7 @@ work is done for other users before then.
    README.
 3. Supporting another tool of an existing kind (a harness, multiplexer, forge,
    task backend) only means writing an adapter. The core doesn't change, and
-   `ai-ws adapter check` proves the adapter works.
+   `remit adapter check` proves the adapter works.
 4. The agent contract a session receives always matches the binary that
    enforces it, and taking part needs no workflow rules in the user's own agent
    configuration beyond a minimal pointer.
@@ -122,7 +122,7 @@ Work moves through three agents (CONTEXT.md: Agent, Session):
 
 The user approves. Approval queues the bookmark, and watchd lands it as a PR or
 a push to trunk; watchd is the only landing path, so it must be running.
-`ai-ws land` exists only as the recovery command a refused landing names.
+`remit land` exists only as the recovery command a refused landing names.
 Once a bookmark lands, its workspace is removed, unless the repo turns
 automatic removal off.
 
@@ -156,7 +156,7 @@ main structural work left (see Roadmap).
 - **Activation.** Config selects one adapter per seam, globally, and a
   registered repo may override the choice. Nothing is selected implicitly,
   even when only one adapter is registered.
-- **Commands.** `ai-ws adapter list` shows registered and active adapters,
+- **Commands.** `remit adapter list` shows registered and active adapters,
   `adapter use SEAM NAME` activates one, `adapter new` scaffolds one through a
   guided prompt (seam, capabilities, bash or Go), and `adapter check` runs the
   protocol against an adapter and fails on any declared capability that
@@ -174,14 +174,14 @@ things:
   Validating is `in_review` plus a `validating` label (ADR-0005). With no PRs,
   a bookmark lands by pushing to trunk.
 - **Refuses and names the gap.** The refusal says which feature can't run and
-  which capability its adapter lacks. `ai-ws doctor` lists these.
+  which capability its adapter lacks. `remit doctor` lists these.
 
 Today no adapter declares capabilities; each feature assumes the one tool it
 calls.
 
 ## Agent-facing task commands
 
-Sessions change tasks through Remit (`ai-ws` task commands for start, log,
+Sessions change tasks through Remit (`remit task` commands for start, log,
 handoff, review and block), never through the task backend's own CLI. The
 core enforces the rules that the td fork enforces today: a session acts only
 on its own task, a handoff records its verification, and no session approves

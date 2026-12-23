@@ -6,7 +6,7 @@ body:
     id: happened
     attributes:
       label: What happened
-      description: Include the command, its output, and `ai-ws log` around the time.
+      description: Include the command, its output, and `remit log` around the time.
     validations:
       required: true
   - type: textarea
@@ -18,6 +18,6 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: ai-ws doctor
-      description: Output of `ai-ws doctor` in the affected repo.
+      label: remit doctor
+      description: Output of `remit doctor` in the affected repo.
       render: text
