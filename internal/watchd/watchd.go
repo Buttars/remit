@@ -44,6 +44,14 @@ func NotRunning(store state.Store) string {
 	return "watchd is not running, so queued work waits until it starts\n  run: " + Start
 }
 
+// StateChangedError stops watchd once another binary migrates the state. It
+// exits with a failure so its supervisor restarts it on the new binary.
+type StateChangedError struct{ From, To int }
+
+func (e StateChangedError) Error() string {
+	return fmt.Sprintf("state layout changed from version %d to %d: watchd stopped; its service restarts it, or run: remit watchd", e.From, e.To)
+}
+
 type Daemon struct {
 	R     run.Runner
 	Store state.Store
@@ -57,6 +65,7 @@ type Daemon struct {
 	told map[string]string
 }
 
+// Run expects the state already prepared to this binary's layout.
 func (d *Daemon) Run(ctx context.Context) error {
 	unlock, ok, err := d.Store.TryLock("watchd")
 	if err != nil {
@@ -72,6 +81,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	var polled, checked time.Time
 	for {
+		// An old watchd must never write a newer layout, so it leaves the
+		// state to the binary that migrated it.
+		now, err := d.Store.Version()
+		if err != nil {
+			return err
+		}
+		if mine := state.Current(); now != mine {
+			return StateChangedError{From: mine, To: now}
+		}
 		if err := ws.Deliver(d.Store, herdr.Herdr{R: d.R}); err != nil {
 			warnf("delivering messages: %v", err)
 		}

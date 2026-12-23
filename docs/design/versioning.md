@@ -85,7 +85,8 @@ command that reinstalls it.
 ## From today
 
 - The binary has no version. `package.nix` says 0.1.0 and nothing reads it.
-- State has no `version` file and no migrations.
+- State has a `version` file and the migration runner, but no migrations yet:
+  the layout is version 0.
 - `config.json` has no schema checks: unknown fields are silently ignored.
 - The adapter protocol and its handshake don't exist yet. They are designed
   in roadmap phase C, which must follow the rule above.

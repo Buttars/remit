@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -163,6 +165,40 @@ func TestSingleInstance(t *testing.T) {
 	err = (&watchd.Daemon{R: e.Runner(), Store: e.Store}).Run(context.Background())
 	if !errors.Is(err, watchd.ErrRunning) {
 		t.Fatalf("second daemon: %v, want ErrRunning", err)
+	}
+}
+
+// versioned returns a daemon on a store at layout version v.
+func versioned(t *testing.T, v int) *watchd.Daemon {
+	t.Helper()
+	e := testrepo.New(t)
+	if err := os.MkdirAll(e.Store.Root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.Store.Root, "version"), []byte(strconv.Itoa(v)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return &watchd.Daemon{R: e.Runner(), Store: e.Store}
+}
+
+// Each case runs watchd once on its own store: a child forked by a parallel
+// test can hold the watchd lock's descriptor until it execs, so a second Run
+// right after the first may find the lock still held.
+func TestRunsOnItsOwnStateVersion(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := versioned(t, state.Current()).Run(ctx); err != nil {
+		t.Fatalf("same version: %v, want a clean stop", err)
+	}
+}
+
+func TestStopsWhenStateVersionChanges(t *testing.T) {
+	t.Parallel()
+	err := versioned(t, state.Current()+1).Run(context.Background())
+	var changed watchd.StateChangedError
+	if !errors.As(err, &changed) || changed.From != state.Current() || changed.To != state.Current()+1 {
+		t.Fatalf("changed version: %v, want StateChangedError", err)
 	}
 }
 

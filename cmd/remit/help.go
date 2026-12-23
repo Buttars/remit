@@ -159,7 +159,9 @@ Remit knows, it also returns a rejected task's review comments to its session,
 blocks a task whose session is gone ("agent gone") or whose stacked bookmark a
 rebase left conflicted, relays PR review comments, failing checks and merge
 conflicts, and starts sessions with pickup on. remit help config lists its
-intervals. run, land and session tell warn when it isn't running.`},
+intervals. run, land and session tell warn when it isn't running. It exits
+with a failure when a newer remit migrates the state, so its service restarts
+it on the new binary.`},
 	{name: "session go", usage: "[WORK]", stage: stageSession,
 		summary: "focus the session's tab",
 		max:     1, run: goCmd,
