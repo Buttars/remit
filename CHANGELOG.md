@@ -17,6 +17,14 @@ will follow semver once the first one ships.
 
 ### Changed
 
+- `remit status [WORK] [--json]` shows state only, one row or all, and drops
+  its FLAGS column. What it flagged is now a `remit doctor` finding with its
+  fix: an open PR with no session, closed work that hasn't landed, a stale
+  workspace, and an unfinished task whose bookmark has no workspace.
+- `remit doctor` opens with the context it resolved: the repo, its adapters,
+  the GitHub account the repo is handled as, and Remit's version. It reports
+  an account it can't resolve or gh has no token for. `--json` prints
+  `{context, findings}` instead of a bare array of findings.
 - td-review is folded into remit, and its binary is gone. `remit diff [WORK]`
   opens a bookmark's diff, `remit session go [WORK]` focuses its session, and
   `remit approve [WORK…] [--all] [-m TEXT]` approves every in-review task on
@@ -55,11 +63,11 @@ will follow semver once the first one ships.
 ### Deprecated
 
 - `ai-ws` still runs its old commands for one release. It prints the `remit`
-  command to use instead. `ai-ws whoami` has no `remit` command until
-  `remit doctor` shows the account.
+  command to use instead.
 
 ### Removed
 
+- `ai-ws whoami`. `remit doctor` shows the account in its context header.
 - `ai-ws NAME`, the workspace without a task. Work starts from a task.
 - The agent GitHub account (`agent-exec`, `agent_token_files`).
 

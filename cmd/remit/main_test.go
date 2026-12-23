@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Buttars/kybern/internal/run"
+	"github.com/Buttars/kybern/internal/status"
 	"github.com/Buttars/kybern/internal/td"
 	"github.com/Buttars/kybern/internal/testrepo"
 	"github.com/Buttars/kybern/internal/ws"
@@ -93,6 +94,9 @@ func TestExitCodes(t *testing.T) {
 		{"ai-ws", []string{"some-name"}, 2, `remit: unknown command "some-name"`},
 		{"ai-ws", []string{"agent-exec"}, 2, `remit: unknown command "agent-exec"`},
 		{"ai-ws", []string{"validate", "pass", "td-1"}, 2, "remit: usage: ai-ws validate"},
+		{"ai-ws", []string{"whoami"}, 2, "remit: ai-ws whoami is removed: remit doctor shows the account"},
+		{"remit", []string{"whoami"}, 2, `remit: unknown command "whoami"`},
+		{"remit", []string{"status", "b1", "b2"}, 2, "remit: wrong number of arguments\nusage: remit status [WORK] [--json]"},
 		{"ai-ws", []string{"--help"}, 0, "remit: ai-ws is deprecated; use: remit help\n"},
 		{"ai-ws", []string{"task"}, 2, "remit: ai-ws is deprecated; use: remit run\nremit: wrong number of arguments"},
 	}
@@ -220,7 +224,7 @@ func TestTranslate(t *testing.T) {
 			t.Errorf("lookup(%q): %v", got, err)
 		}
 	}
-	for _, old := range [][]string{nil, {"bogus"}, {"tell", "b1"}, {"reply", "7"}, {"validate", "steered"}} {
+	for _, old := range [][]string{nil, {"bogus"}, {"tell", "b1"}, {"reply", "7"}, {"validate", "steered"}, {"whoami"}} {
 		if _, _, err := translate(old); !errors.As(err, new(usageError)) {
 			t.Errorf("translate(%q) = %v, want a usage error", old, err)
 		}
@@ -395,5 +399,44 @@ func TestHookClosed(t *testing.T) {
 	reqs, err := e.Store.QueuedLands()
 	if err != nil || len(reqs) != 1 || reqs[0].Name != "w1" {
 		t.Fatalf("queued %+v, %v; want w1", reqs, err)
+	}
+}
+
+func TestStatusRow(t *testing.T) {
+	r := fakeTD(map[string]string{
+		"td-1": `{"id":"td-1","status":"in_progress","labels":["bookmark:b1"]}`,
+		"td-2": `{"id":"td-2","status":"in_progress","labels":[]}`,
+		"td-3": `{"id":"td-3","status":"open","labels":[]}`,
+	})
+	c := &cli{}
+	tasks := td.TD{R: r, Dir: "/repo"}
+	rows := []status.Row{
+		{Bookmark: "b1", Agent: "working"},
+		{Bookmark: "b2", Agent: status.NoTab},
+		{Bookmark: "-", Agent: status.Unmanaged, Tasks: []td.Task{{ID: "td-2"}, {ID: "td-4"}}},
+	}
+	cases := []struct{ work, bookmark, tasks, err string }{
+		{"td-1", "b1", "", ""},
+		{"b2", "b2", "", ""},
+		{"td-2", "-", "td-2", ""},
+		{"td-3", "", "", "td-3 has no bookmark"},
+		{"nothing", "", "", "nothing is not a task, nor a bookmark"},
+	}
+	for _, tc := range cases {
+		got, err := c.statusRow(tasks, rows, tc.work)
+		if (err == nil) != (tc.err == "") || err != nil && !strings.HasPrefix(err.Error(), tc.err) {
+			t.Errorf("statusRow(%s) error = %v, want %q", tc.work, err, tc.err)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		var ids []string
+		for _, t := range got[0].Tasks {
+			ids = append(ids, t.ID)
+		}
+		if len(got) != 1 || got[0].Bookmark != tc.bookmark || strings.Join(ids, ",") != tc.tasks {
+			t.Errorf("statusRow(%s) = %+v, want bookmark %s with tasks %q", tc.work, got, tc.bookmark, tc.tasks)
+		}
 	}
 }

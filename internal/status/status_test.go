@@ -2,7 +2,9 @@ package status_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,7 +23,8 @@ func task(id, st, bookmark string, extra ...string) td.Task {
 func collect(t *testing.T, e *testrepo.Env) map[string]status.Row {
 	t.Helper()
 	repo := e.Repo()
-	rows, err := status.Collect(repo, td.TD{R: e.Runner(), Dir: repo.Root})
+	github, _, _ := status.GitHub(repo)
+	rows, err := status.Collect(repo, td.TD{R: e.Runner(), Dir: repo.Root}, github)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,16 +78,13 @@ func TestStatus(t *testing.T) {
 	}
 
 	rows := collect(t, e)
-	want := map[string]struct {
-		agent, pr, ci string
-		flags         []string
-	}{
-		"healthy":   {"working", "#1 open", "pass", nil},
-		"orphan-pr": {"no tab", "#2 open", "fail: build", []string{status.FlagPRNoAgent}},
-		"unlanded":  {"idle", "-", "-", []string{status.FlagNotLanded}},
-		"gone":      {"idle", "-", "-", []string{status.FlagStale}},
-		"idle":      {"no tab", "-", "-", []string{status.FlagStale}},
-		"ghost":     {"-", "-", "-", []string{status.FlagNoWorkspace}},
+	want := map[string]struct{ agent, pr, ci string }{
+		"healthy":   {"working", "#1 open", "pass"},
+		"orphan-pr": {status.NoTab, "#2 open", "fail: build"},
+		"unlanded":  {"idle", "-", "-"},
+		"gone":      {"idle", "-", "-"},
+		"idle":      {status.NoTab, "-", "-"},
+		"ghost":     {status.NoWorkspace, "-", "-"},
 	}
 	if len(rows) != len(want) {
 		t.Errorf("got rows for %v, want %d", slices.Sorted(maps.Keys(rows)), len(want))
@@ -95,12 +95,52 @@ func TestStatus(t *testing.T) {
 			t.Errorf("no row for %s", name)
 			continue
 		}
-		if r.Agent != w.agent || r.PR != w.pr || r.CI != w.ci || !slices.Equal(r.Flags, w.flags) {
-			t.Errorf("%s = agent %q, pr %q, ci %q, flags %q; want %q, %q, %q, %q", name, r.Agent, r.PR, r.CI, r.Flags, w.agent, w.pr, w.ci, w.flags)
+		if r.Agent != w.agent || r.PR != w.pr || r.CI != w.ci {
+			t.Errorf("%s = agent %q, pr %q, ci %q; want %q, %q, %q", name, r.Agent, r.PR, r.CI, w.agent, w.pr, w.ci)
 		}
 	}
 	if r := rows["healthy"]; len(r.Tasks) != 1 || r.Tasks[0].ID != "td-1" {
 		t.Errorf("healthy tasks = %v, want td-1", r.Tasks)
+	}
+	if w := rows["gone"].Workspace; w == nil || w.Head {
+		t.Errorf("gone workspace = %+v, want one without a head", w)
+	}
+	if rows["ghost"].Workspace != nil {
+		t.Error("ghost has workspace facts, but no workspace")
+	}
+}
+
+func TestStatusPrintsStateOnly(t *testing.T) {
+	rows := []status.Row{{Bookmark: "b", Tasks: []td.Task{{ID: "td-1", Status: "in_progress"}}, Agent: "working", PR: "#1 open", CI: status.Unknown}}
+	var out bytes.Buffer
+	if err := status.Print(&out, rows); err != nil {
+		t.Fatal(err)
+	}
+	want := "BOOKMARK  TASKS             AGENT    PR       CI\nb         td-1 in_progress  working  #1 open  ?\n"
+	if out.String() != want {
+		t.Fatalf("Print = %q, want %q", out.String(), want)
+	}
+}
+
+func TestStatusJSON(t *testing.T) {
+	rows := []status.Row{
+		{Bookmark: "b", Tasks: []td.Task{{ID: "td-1", Status: "in_review", Labels: []string{ws.Validating}}}, Agent: status.Unknown, PR: status.Unknown, CI: status.Unknown},
+		{Bookmark: "-", Tasks: []td.Task{{ID: "td-2", Status: "in_progress"}}, Agent: status.Unmanaged, PR: "-", CI: "-"},
+	}
+	var out bytes.Buffer
+	if err := status.PrintJSON(&out, rows); err != nil {
+		t.Fatal(err)
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, out.String())
+	}
+	want := []map[string]any{
+		{"bookmark": "b", "tasks": []any{map[string]any{"id": "td-1", "status": "validating"}}, "agent": "?", "pr": "?", "ci": "?"},
+		{"bookmark": "-", "tasks": []any{map[string]any{"id": "td-2", "status": "in_progress"}}, "agent": "outside remit", "pr": "-", "ci": "-"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("JSON = %v, want %v", got, want)
 	}
 }
 
@@ -121,21 +161,8 @@ func TestStatusListsWorkOutsideRemit(t *testing.T) {
 	for _, t := range r.Tasks {
 		ids = append(ids, t.ID)
 	}
-	if !slices.Equal(ids, []string{"td-1", "td-2"}) || !slices.Equal(r.Flags, []string{status.FlagUnmanaged}) {
-		t.Fatalf("row = tasks %v, flags %q; want td-1 and td-2 flagged %q", ids, r.Flags, status.FlagUnmanaged)
-	}
-}
-
-func TestStatusLandedIsNotFlagged(t *testing.T) {
-	e := testrepo.New(t)
-	e.Workspace("done", "master", "d.txt", "d\n")
-	e.Tab("done", "idle")
-	e.Tasks = []td.Task{task("td-1", "closed", "done")}
-	if err := e.Store.MarkLanded(e.Root, "done"); err != nil {
-		t.Fatal(err)
-	}
-	if r := collect(t, e)["done"]; len(r.Flags) != 0 {
-		t.Fatalf("flags = %q, want none for a landed bookmark", r.Flags)
+	if !slices.Equal(ids, []string{"td-1", "td-2"}) || r.Agent != status.Unmanaged {
+		t.Fatalf("row = tasks %v, agent %q; want td-1 and td-2, %q", ids, r.Agent, status.Unmanaged)
 	}
 }
 
@@ -151,8 +178,8 @@ func TestStatusOffline(t *testing.T) {
 	if r.PR != "?" || r.CI != "?" || r.Agent != "?" {
 		t.Fatalf("row = %+v, want PR, CI and agent unknown", r)
 	}
-	if len(r.Flags) != 0 {
-		t.Fatalf("flags = %q, want none guessed from unknown columns", r.Flags)
+	if w := r.Workspace; w == nil || w.PRKnown || w.PR != nil {
+		t.Fatalf("workspace = %+v, want the PR unknown", w)
 	}
 }
 

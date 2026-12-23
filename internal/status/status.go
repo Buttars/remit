@@ -1,8 +1,10 @@
-// Package status gathers, for every ai-ws workspace in a repo, its td tasks,
-// its agent and its PR, and flags the gaps between them. It only reads.
+// Package status gathers, for every Remit workspace in a repo, its td tasks,
+// its agent and its PR. It reports state only and only reads; doctor judges
+// what is wrong with it.
 package status
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -17,30 +19,47 @@ import (
 	"github.com/Buttars/kybern/internal/ws"
 )
 
-const unknown = "?"
+// Unknown is a column status can't read.
+const Unknown = "?"
 
+// Agent column values other than herdr's own agent status.
 const (
-	FlagPRNoAgent   = "PR without agent"
-	FlagNotLanded   = "closed, not landed"
-	FlagStale       = "stale"
-	FlagNoWorkspace = "no workspace"
-	FlagUnmanaged   = "outside remit"
+	NoTab       = "no tab"
+	NoAgent     = "no agent"
+	NoWorkspace = "no workspace"
+	Unmanaged   = "outside remit"
 )
 
 type Row struct {
 	Bookmark string
 	Tasks    []td.Task
-	Agent    string // agent status, "no agent", "no tab" or "?"
-	PR       string // "#N STATE", "-" or "?"
+	Agent    string // agent status, NoTab, NoAgent, NoWorkspace, Unmanaged or Unknown
+	PR       string // "#N STATE", "-" or Unknown
 	CI       string
-	Flags    []string
+	// Workspace holds what doctor judges a workspace by. It is nil for a row
+	// without a workspace.
+	Workspace *Workspace
 }
 
-// Collect builds one row per ai-ws workspace, then one per task whose
-// bookmark: label names no workspace, then one, bookmark "-", for the
-// unmanaged tasks. A source that can't be read (herdr not running, GitHub
-// unreachable) shows as "?" rather than failing the command.
-func Collect(repo *ws.Repo, tasks td.TD) ([]Row, error) {
+type Workspace struct {
+	Head    bool // the bookmark exists
+	OnTrunk bool
+	Landed  bool
+	PR      *gh.PR
+	PRKnown bool
+}
+
+// HasAgent reports whether an agent is in the row's tab.
+func (r Row) HasAgent() bool {
+	return !slices.Contains([]string{NoTab, NoAgent, NoWorkspace, Unmanaged, Unknown, "-"}, r.Agent)
+}
+
+// Collect builds one row per Remit workspace, then one per bookmark: label
+// with an unfinished task and no workspace, then one, bookmark "-", for the
+// unmanaged tasks. github is nil when the repo's account can't be resolved.
+// A source that can't be read (herdr not running, GitHub unreachable) shows
+// as Unknown rather than failing the command.
+func Collect(repo *ws.Repo, tasks td.TD, github *gh.GH) ([]Row, error) {
 	names, err := repo.JJ.WorkspaceNames()
 	if err != nil {
 		return nil, err
@@ -67,7 +86,6 @@ func Collect(repo *ws.Repo, tasks td.TD) ([]Row, error) {
 		byBookmark[b] = append(byBookmark[b], t)
 	}
 	agents := readAgents(repo)
-	github := newGitHub(repo)
 
 	validations, err := repo.Store.Validations(repo.Root)
 	if err != nil {
@@ -88,7 +106,7 @@ func Collect(repo *ws.Repo, tasks td.TD) ([]Row, error) {
 			continue
 		}
 		if info, err := os.Stat(repo.Dir(name)); err != nil || !info.IsDir() {
-			continue // not made by ai-ws
+			continue // not made by Remit
 		}
 		seen[name] = true
 		rows = append(rows, workspaceRow(repo, name, byBookmark[name], agents, github))
@@ -97,58 +115,47 @@ func Collect(repo *ws.Repo, tasks td.TD) ([]Row, error) {
 		if seen[b] || !slices.ContainsFunc(byBookmark[b], func(t td.Task) bool { return t.Status != "closed" }) {
 			continue
 		}
-		rows = append(rows, Row{Bookmark: b, Tasks: byBookmark[b], Agent: "-", PR: "-", CI: "-", Flags: []string{FlagNoWorkspace}})
+		rows = append(rows, Row{Bookmark: b, Tasks: byBookmark[b], Agent: NoWorkspace, PR: "-", CI: "-"})
 	}
 	if len(unmanaged) > 0 {
-		rows = append(rows, Row{Bookmark: "-", Tasks: unmanaged, Agent: "-", PR: "-", CI: "-", Flags: []string{FlagUnmanaged}})
+		rows = append(rows, Row{Bookmark: "-", Tasks: unmanaged, Agent: Unmanaged, PR: "-", CI: "-"})
 	}
 	return rows, nil
 }
 
 func workspaceRow(repo *ws.Repo, name string, tasks []td.Task, agents func(string) string, github *gh.GH) Row {
 	row := Row{Bookmark: name, Tasks: tasks, Agent: agents(repo.TabLabel(name)), PR: "-", CI: "-"}
+	w := &Workspace{PRKnown: true}
+	row.Workspace = w
 	b := jj.Bookmark(name)
 	head, _ := repo.JJ.Revs(b)
-	inTrunk := false
-	if len(head) > 0 {
-		inTrunk, _ = repo.JJ.Has(b + " & ::trunk()")
+	w.Head = len(head) > 0
+	if w.Head {
+		w.OnTrunk, _ = repo.JJ.Has(b + " & ::trunk()")
 	}
+	w.Landed = repo.Store.Landed(repo.Root, name)
 
-	var pr *gh.PR
-	prKnown := true
 	if github == nil {
-		prKnown = false
+		w.PRKnown = false
 	} else if rec, err := repo.Store.LoadPR(repo.Root, name); err != nil {
-		prKnown = false
+		w.PRKnown = false
 	} else if rec != nil {
-		pr, err = github.View(rec.Number)
-		prKnown = err == nil
-	} else if len(head) > 0 && !inTrunk {
-		pr, err = github.PRForHead(name, head[0])
-		if err == nil && pr != nil {
-			pr, err = github.View(pr.Number)
+		w.PR, err = github.View(rec.Number)
+		w.PRKnown = err == nil
+	} else if w.Head && !w.OnTrunk {
+		w.PR, err = github.PRForHead(name, head[0])
+		if err == nil && w.PR != nil {
+			w.PR, err = github.View(w.PR.Number)
 		}
-		prKnown = err == nil
+		w.PRKnown = err == nil
 	}
 	switch {
-	case !prKnown:
-		row.PR, row.CI = unknown, unknown
-	case pr != nil:
-		row.PR = fmt.Sprintf("#%d %s", pr.Number, strings.ToLower(pr.State))
-		row.CI = pr.CI()
-	}
-
-	hasAgent := row.Agent != "no tab" && row.Agent != "no agent" && row.Agent != unknown
-	merged := pr != nil && pr.State == "MERGED"
-	if pr != nil && pr.State == "OPEN" && !hasAgent && row.Agent != unknown {
-		row.Flags = append(row.Flags, FlagPRNoAgent)
-	}
-	closed := len(tasks) > 0 && !slices.ContainsFunc(tasks, func(t td.Task) bool { return t.Status != "closed" })
-	if closed && len(head) > 0 && !inTrunk && !merged && !repo.Store.Landed(repo.Root, name) {
-		row.Flags = append(row.Flags, FlagNotLanded)
-	}
-	if len(head) == 0 || inTrunk || merged || len(tasks) == 0 && row.Agent == "no tab" {
-		row.Flags = append(row.Flags, FlagStale)
+	case !w.PRKnown:
+		w.PR = nil
+		row.PR, row.CI = Unknown, Unknown
+	case w.PR != nil:
+		row.PR = fmt.Sprintf("#%d %s", w.PR.Number, strings.ToLower(w.PR.State))
+		row.CI = w.PR.CI()
 	}
 	return row
 }
@@ -158,55 +165,89 @@ func workspaceRow(repo *ws.Repo, name string, tasks []td.Task, agents func(strin
 func readAgents(repo *ws.Repo) func(label string) string {
 	tabs, err := repo.Herdr.Tabs()
 	if err != nil {
-		return func(string) string { return unknown }
+		return func(string) string { return Unknown }
 	}
 	agents, err := repo.Herdr.Agents()
 	if err != nil {
-		return func(string) string { return unknown }
+		return func(string) string { return Unknown }
 	}
 	return func(label string) string {
 		tab, ok := tabs[label]
 		if !ok {
-			return "no tab"
+			return NoTab
 		}
 		for _, a := range agents {
 			if a.TabID == tab {
 				return a.Status
 			}
 		}
-		return "no agent"
+		return NoAgent
 	}
 }
 
-// newGitHub returns gh acting as the repo's account, or nil when that
-// account or its token can't be found.
-func newGitHub(repo *ws.Repo) *gh.GH {
+// GitHub returns gh acting as the repo's account, and that account's login.
+// gh is nil when the account or its token can't be found; login is "" when
+// the account itself can't be.
+func GitHub(repo *ws.Repo) (github *gh.GH, login string, err error) {
 	x := identity.Resolver{R: repo.JJ.R, Store: repo.Store}
-	login, err := x.Login(repo.JJ)
+	login, err = x.Login(repo.JJ)
 	if err != nil {
-		return nil
+		return nil, "", err
 	}
 	token, err := x.Token(login)
 	if err != nil {
-		return nil
+		return nil, login, err
 	}
-	return &gh.GH{R: repo.JJ.R, Dir: repo.Root, Token: token}
+	return &gh.GH{R: repo.JJ.R, Dir: repo.Root, Token: token}, login, nil
+}
+
+func taskStatus(t td.Task) string {
+	if ws.IsValidating(t) {
+		return ws.Validating
+	}
+	return t.Status
 }
 
 func Print(w io.Writer, rows []Row) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "BOOKMARK\tTASKS\tAGENT\tPR\tCI\tFLAGS")
+	fmt.Fprintln(tw, "BOOKMARK\tTASKS\tAGENT\tPR\tCI")
 	for _, r := range rows {
 		tasks := make([]string, len(r.Tasks))
 		for i, t := range r.Tasks {
-			tasks[i] = t.ID + " " + t.Status
-			if ws.IsValidating(t) {
-				tasks[i] = t.ID + " " + ws.Validating
-			}
+			tasks[i] = t.ID + " " + taskStatus(t)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Bookmark, orDash(strings.Join(tasks, ", ")), r.Agent, r.PR, r.CI, orDash(strings.Join(r.Flags, "; ")))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Bookmark, orDash(strings.Join(tasks, ", ")), r.Agent, r.PR, r.CI)
 	}
 	return tw.Flush()
+}
+
+type jsonTask struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+}
+
+type jsonRow struct {
+	Bookmark string     `json:"bookmark"`
+	Tasks    []jsonTask `json:"tasks"`
+	Agent    string     `json:"agent"`
+	PR       string     `json:"pr"`
+	CI       string     `json:"ci"`
+}
+
+// PrintJSON writes the rows as a JSON array of {bookmark, tasks: [{id,
+// status}], agent, pr, ci}, with the values Print shows.
+func PrintJSON(w io.Writer, rows []Row) error {
+	out := make([]jsonRow, len(rows))
+	for i, r := range rows {
+		tasks := make([]jsonTask, len(r.Tasks))
+		for j, t := range r.Tasks {
+			tasks[j] = jsonTask{t.ID, taskStatus(t)}
+		}
+		out[i] = jsonRow{r.Bookmark, tasks, r.Agent, r.PR, r.CI}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
 }
 
 func orDash(s string) string {

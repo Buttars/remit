@@ -1,7 +1,7 @@
-// Package doctor lists the tasks and configuration in a repo that need the
-// user's attention. It only reads, and judges each problem with the same
-// functions pickup, remit run and watchd act on, so it reports what they
-// would trip over.
+// Package doctor lists the tasks, workspaces and configuration in a repo that
+// need the user's attention, after the context it resolved. It only reads,
+// and judges each problem with the same functions pickup, remit run and
+// watchd act on, so it reports what they would trip over.
 package doctor
 
 import (
@@ -13,15 +13,22 @@ import (
 	"strings"
 
 	"github.com/Buttars/kybern/internal/config"
+	"github.com/Buttars/kybern/internal/gh"
 	"github.com/Buttars/kybern/internal/jj"
 	"github.com/Buttars/kybern/internal/pickup"
 	"github.com/Buttars/kybern/internal/run"
+	"github.com/Buttars/kybern/internal/status"
 	"github.com/Buttars/kybern/internal/td"
 	"github.com/Buttars/kybern/internal/watchd"
 	"github.com/Buttars/kybern/internal/ws"
 )
 
 const (
+	KindForgeAccount    = "forge-account"
+	KindPRNoSession     = "pr-no-session"
+	KindNotLanded       = "not-landed"
+	KindStale           = "stale"
+	KindNoWorkspace     = "no-workspace"
 	KindConfig          = "config"
 	KindHarness         = "harness"
 	KindHarnessSettings = "harness-settings"
@@ -55,14 +62,53 @@ type Env struct {
 	Cfg     config.Config
 	CfgErr  error
 	Harness string
+	Version string
 }
 
-// Check runs every check: configuration first, then state, then tasks by ID.
-func Check(e Env) ([]Finding, error) {
+// Context is what doctor resolved before checking: the repo, the adapter
+// serving each seam, the forge account the repo is handled as (status.Unknown
+// when it can't be resolved) and Remit's version.
+type Context struct {
+	Repo     string   `json:"repo"`
+	Adapters Adapters `json:"adapters"`
+	Account  string   `json:"account"`
+	Version  string   `json:"version"`
+}
+
+type Adapters struct {
+	Tasks       string   `json:"tasks"`
+	Multiplexer string   `json:"multiplexer"`
+	Forge       string   `json:"forge"`
+	Harness     string   `json:"harness"`
+	Environment []string `json:"environment"`
+}
+
+type Report struct {
+	Context  Context   `json:"context"`
+	Findings []Finding `json:"findings"`
+}
+
+// Check resolves the context, then runs every check: configuration first,
+// then state, then workspaces by name, then tasks by ID.
+func Check(e Env) (Report, error) {
+	github, login, ghErr := status.GitHub(e.Repo)
+	rep := Report{Context: Context{
+		Repo: e.Repo.Name,
+		Adapters: Adapters{Tasks: "td", Multiplexer: "herdr", Forge: "github", Harness: ws.HarnessName(e.Harness),
+			Environment: []string{"direnv", "devenv"}},
+		Account: login,
+		Version: e.Version,
+	}, Findings: []Finding{}}
+	if login == "" {
+		rep.Context.Account = status.Unknown
+	}
 	out := configFindings(e)
+	if f := accountFinding(login, ghErr); f != nil {
+		out = append(out, *f)
+	}
 	bad, err := e.Repo.Store.Corrupt()
 	if err != nil {
-		return nil, err
+		return rep, err
 	}
 	for _, p := range bad {
 		out = append(out, Finding{KindCorruptRecord, p, "does not parse, so ai-ws skips it and whatever it records is not acted on",
@@ -70,11 +116,75 @@ func Check(e Env) ([]Finding, error) {
 	}
 	shells, err := devShellFindings(e)
 	if err != nil {
-		return nil, err
+		return rep, err
 	}
 	out = append(out, shells...)
+	workspaces, err := workspaceFindings(e, github)
+	if err != nil {
+		return rep, err
+	}
+	out = append(out, workspaces...)
 	tasks, err := taskFindings(e)
-	return append(out, tasks...), err
+	rep.Findings = append(append(rep.Findings, out...), tasks...)
+	return rep, err
+}
+
+func accountFinding(login string, err error) *Finding {
+	switch {
+	case err == nil:
+		return nil
+	case login == "":
+		return &Finding{KindForgeAccount, "forge account",
+			"can't tell which GitHub account this repo is handled as, so Remit can't read, open or follow its PRs",
+			"jj config set --repo ai-ws.github-login LOGIN"}
+	}
+	return &Finding{KindForgeAccount, "forge account " + login,
+		"gh has no token for " + login + ", so Remit can't read, open or follow this repo's PRs",
+		"gh auth login, as " + login}
+}
+
+// workspaceFindings judges each Remit workspace by its row in remit status.
+// A finding that needs a column status couldn't read is not guessed at.
+func workspaceFindings(e Env, github *gh.GH) ([]Finding, error) {
+	rows, err := status.Collect(e.Repo, e.Tasks, github)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(rows, func(a, b status.Row) int { return strings.Compare(a.Bookmark, b.Bookmark) })
+	var out []Finding
+	for _, r := range rows {
+		w := r.Workspace
+		if w == nil {
+			continue
+		}
+		name := r.Bookmark
+		add := func(kind, msg, fix string) { out = append(out, Finding{kind, name, msg, fix}) }
+		merged := w.PR != nil && w.PR.State == "MERGED"
+		if w.PR != nil && w.PR.State == "OPEN" && !r.HasAgent() && r.Agent != status.Unknown {
+			n := fmt.Sprint(w.PR.Number)
+			add(KindPRNoSession, "PR #"+n+" is open but no session is in its tab, so its review comments and checks reach no one",
+				"your decision: follow PR #"+n+" yourself (gh pr view "+n+"), or close it and run remit done "+name)
+		}
+		closed := len(r.Tasks) > 0 && !slices.ContainsFunc(r.Tasks, func(t td.Task) bool { return t.Status != "closed" })
+		if closed && w.Head && !w.OnTrunk && !merged && !w.Landed {
+			add(KindNotLanded, "its tasks are all closed but it has not landed", "remit land "+name)
+		}
+		var why string
+		switch {
+		case !w.Head:
+			why = "its bookmark is gone"
+		case w.OnTrunk:
+			why = "its bookmark is on trunk"
+		case merged:
+			why = "its PR merged"
+		case len(r.Tasks) == 0 && r.Agent == status.NoTab:
+			why = "no task names it and it has no tab"
+		}
+		if why != "" {
+			add(KindStale, "is stale: "+why+", so the workspace is left over", "remit done "+name)
+		}
+	}
+	return out, nil
 }
 
 // devShellFindings reports each Remit workspace whose dev shell files differ
@@ -235,26 +345,47 @@ func bookmarkFinding(e Env, t td.Task, b string) (*Finding, error) {
 		return &Finding{KindBookmarkGone, t.ID, "its bookmark " + b + in + " is gone, so its agent can't be restarted",
 			"td update " + t.ID + " --remove-label bookmark:" + b}, nil
 	}
-	switch {
-	case t.Status == "open" && watchd.Launching(t):
+	if t.Status == "open" && watchd.Launching(t) {
 		return nil, nil
-	case t.Status != "open" && t.Status != "in_progress" && t.Status != "blocked":
+	}
+	fix := "remit run " + t.ID
+	if target != e.Repo {
+		fix = "cd " + target.Root + " && " + fix
+	}
+	working := t.Status == "open" || t.Status == "in_progress" || t.Status == "blocked"
+	if info, err := os.Stat(target.Dir(b)); err != nil || !info.IsDir() {
+		switch {
+		case working:
+			return &Finding{KindNoWorkspace, t.ID, "is " + t.Status + " on bookmark " + b + in + ", which has no workspace, so no session can work it", fix}, nil
+		case t.Status == "in_review":
+			return &Finding{KindNoWorkspace, t.ID, "is in review on bookmark " + b + in + ", which has no workspace, so a rejection would reach no session",
+				"your decision: approve it to land the bookmark, or reject it and restart it: td reject " + t.ID + ", then " + fix}, nil
+		}
+		return nil, nil
+	}
+	if !working {
 		return nil, nil
 	}
 	alive, err := target.AgentAlive(b)
 	if err != nil || alive {
 		return nil, err
 	}
-	fix := "remit run " + t.ID
-	if target != e.Repo {
-		fix = "cd " + target.Root + " && " + fix
-	}
 	return &Finding{KindNoAgent, t.ID, "is " + t.Status + " on bookmark " + b + in + " but no agent is working it", fix}, nil
 }
 
-// Print writes one finding per block: subject and message, then the fix.
-func Print(w io.Writer, fs []Finding) error {
-	for _, f := range fs {
+// Print writes the context, then one finding per block: subject and message,
+// then the fix.
+func Print(w io.Writer, rep Report) error {
+	c, a := rep.Context, rep.Context.Adapters
+	if _, err := fmt.Fprintf(w, "repo: %s\nadapters: tasks %s, multiplexer %s, forge %s, harness %s, environment %s\naccount: %s\nversion: %s\n\n",
+		c.Repo, a.Tasks, a.Multiplexer, a.Forge, a.Harness, strings.Join(a.Environment, " and "), c.Account, c.Version); err != nil {
+		return err
+	}
+	if len(rep.Findings) == 0 {
+		_, err := fmt.Fprintln(w, "no findings")
+		return err
+	}
+	for _, f := range rep.Findings {
 		if _, err := fmt.Fprintf(w, "%s: %s\n  fix: %s\n", f.Subject, f.Message, f.Fix); err != nil {
 			return err
 		}

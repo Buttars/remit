@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +32,9 @@ import (
 	"github.com/Buttars/kybern/internal/ws"
 )
 
+// version is the release version doctor shows.
+var version = "dev"
+
 func main() {
 	os.Exit(Main(filepath.Base(os.Args[0]), os.Args[1:]))
 }
@@ -43,9 +47,6 @@ var errQuiet = errors.New("quiet failure")
 func Main(name string, args []string) int {
 	c := &cli{}
 	if name == "ai-ws" {
-		if len(args) == 1 && args[0] == "whoami" {
-			return c.whoami()
-		}
 		var err error
 		if args, c.task, err = translate(args); err != nil {
 			return c.exit(err)
@@ -310,60 +311,75 @@ func pruneCmd(c *cli, _ parsed) error {
 	return l.Prune(here, true)
 }
 
-func statusCmd(c *cli, _ parsed) error {
+func statusCmd(c *cli, p parsed) error {
 	tasks, repo, err := c.tasks()
 	if err != nil {
 		return err
 	}
-	rows, err := status.Collect(repo, tasks)
+	github, _, _ := status.GitHub(repo)
+	rows, err := status.Collect(repo, tasks, github)
 	if err != nil {
 		return err
+	}
+	if len(p.pos) == 1 {
+		if rows, err = c.statusRow(tasks, rows, p.pos[0]); err != nil {
+			return err
+		}
+	}
+	if p.has("--json") {
+		return status.PrintJSON(os.Stdout, rows)
 	}
 	return status.Print(os.Stdout, rows)
 }
 
-// whoami is ai-ws whoami, which remit has no command for until doctor shows
-// the account it resolves.
-func (c *cli) whoami() int {
-	fmt.Fprintln(os.Stderr, "remit: ai-ws is deprecated, and whoami goes with it: remit doctor will show the account")
-	logx.Open(state.Default().Root, "remit")
-	logx.Printf("run [\"whoami\"] (ai-ws)")
-	if _, err := c.config(); err != nil {
-		return c.exit(err)
+// statusRow keeps WORK's row. A task without a bookmark is shown alone in the
+// row of work outside remit.
+func (c *cli) statusRow(tasks td.TD, rows []status.Row, work string) ([]status.Row, error) {
+	name := work
+	if t, err := tasks.Show(work); err == nil {
+		if name = t.Label("bookmark"); name == "" {
+			for _, r := range rows {
+				if r.Agent == status.Unmanaged && slices.ContainsFunc(r.Tasks, func(u td.Task) bool { return u.ID == t.ID }) {
+					r.Tasks = []td.Task{t}
+					return []status.Row{r}, nil
+				}
+			}
+			return nil, fmt.Errorf("%s has no bookmark: no session has started on it\nrun: remit run %s", t.ID, t.ID)
+		}
 	}
-	l, err := c.lander()
-	if err != nil {
-		return c.exit(err)
+	for _, r := range rows {
+		if r.Bookmark == name {
+			return []status.Row{r}, nil
+		}
 	}
-	fmt.Println(l.Login)
-	logx.Printf("ok")
-	return 0
+	return nil, fmt.Errorf("%s is not a task, nor a bookmark with a workspace or an unfinished task\nrun: remit status", work)
 }
 
-// doctorCmd prints doctor's findings and fails quietly when there are any.
+// doctorCmd prints doctor's context and findings, and fails quietly when
+// there are any.
 func doctorCmd(c *cli, p parsed) error {
 	tasks, repo, err := c.tasks()
 	if err != nil {
 		return err
 	}
 	cfg, cfgErr := config.Load()
-	findings, err := doctor.Check(doctor.Env{R: c.runner(), Repo: repo, Tasks: tasks,
-		Cfg: cfg, CfgErr: cfgErr, Harness: ws.DefaultAgent()})
+	rep, err := doctor.Check(doctor.Env{R: c.runner(), Repo: repo, Tasks: tasks,
+		Cfg: cfg, CfgErr: cfgErr, Harness: ws.DefaultAgent(), Version: version})
 	if err != nil {
 		return err
 	}
 	if p.has("--json") {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		err = enc.Encode(append([]doctor.Finding{}, findings...))
+		err = enc.Encode(rep)
 	} else {
-		err = doctor.Print(os.Stdout, findings)
+		err = doctor.Print(os.Stdout, rep)
 	}
 	if err != nil {
 		return err
 	}
-	logx.Printf("doctor: %d findings", len(findings))
-	if len(findings) > 0 {
+	logx.Printf("doctor: %d findings", len(rep.Findings))
+	if len(rep.Findings) > 0 {
 		return errQuiet
 	}
 	return nil
