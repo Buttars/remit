@@ -151,6 +151,18 @@ func (l *Lander) Land(name string) error {
 		return nil
 	}
 
+	from := "trunk()"
+	if waiting != nil && waiting.Base != "" {
+		from = waiting.Base
+	}
+	// jj refuses to push commits without a description, which a bookmark of
+	// only empty commits usually is; there is nothing to push anyway.
+	if work, err := r.JJ.Has(from + ".." + b + " ~ empty()"); err != nil {
+		return err
+	} else if !work {
+		return l.landNothing(name)
+	}
+
 	trunk, remote, err := r.JJ.Trunk()
 	if err != nil {
 		l.ask(name, "not landed: "+err.Error()+"; fix it, then run 'remit land "+name+"'")
@@ -222,6 +234,27 @@ func (l *Lander) pushToTrunk(name, trunk, remote string, in jj.JJ, rebaseOp stri
 	return r.Finish(name)
 }
 
+// landNothing lands NAME, whose commits change no files, without a push or a
+// PR: as if it had merged at once.
+func (l *Lander) landNothing(name string) error {
+	r := l.Repo
+	if err := l.recordBases(name); err != nil {
+		return err
+	}
+	if err := r.Store.DeleteWaiting(r.Root, name); err != nil {
+		return err
+	}
+	if err := r.Store.MarkLanded(r.Root, name); err != nil {
+		return err
+	}
+	if err := r.DropBookmark(name); err != nil {
+		return err
+	}
+	l.notify(name, "nothing to land: its commits change no files; bookmark dropped")
+	l.LandWaiting(name)
+	return r.Finish(name)
+}
+
 // alreadyInReview reports whether NAME already has an open PR at its current
 // head that is being followed.
 func (l *Lander) alreadyInReview(name string) (bool, error) {
@@ -283,10 +316,6 @@ func (l *Lander) Merged(name string) error {
 		fmt.Fprintf(os.Stderr, "remit: fetch failed: %v\n", err)
 	}
 	b := jj.Bookmark(name)
-	children, err := r.Store.WaitingOn(r.Root, name)
-	if err != nil {
-		return err
-	}
 	exists, _ := r.JJ.Has(b)
 	if !exists {
 		// A stop between deleting the bookmark here and on its remotes.
@@ -299,15 +328,8 @@ func (l *Lander) Merged(name string) error {
 		}
 	}
 	if exists {
-		for _, w := range children {
-			base, err := r.JJ.Revs("heads(::" + jj.Bookmark(w.Name) + " & ::" + b + ")")
-			if err != nil || len(base) == 0 {
-				continue
-			}
-			w.Base = base[0]
-			if err := r.Store.SaveWaiting(r.Root, w); err != nil {
-				return err
-			}
+		if err := l.recordBases(name); err != nil {
+			return err
 		}
 		if outside, _ := r.JJ.Has(b + " ~ ::trunk()"); outside {
 			if err := r.DropBookmark(name); err != nil {
@@ -327,6 +349,27 @@ func (l *Lander) Merged(name string) error {
 	// Last: until the record goes, the next poll sees the merge again and
 	// redoes whatever a stop left undone.
 	return r.Store.DeletePR(r.Root, name)
+}
+
+// recordBases records, on each bookmark waiting for NAME, the commit it forked
+// from, so it lands without NAME's commits once NAME's bookmark is gone.
+func (l *Lander) recordBases(name string) error {
+	r := l.Repo
+	children, err := r.Store.WaitingOn(r.Root, name)
+	if err != nil {
+		return err
+	}
+	for _, w := range children {
+		base, err := r.JJ.Revs("heads(::" + jj.Bookmark(w.Name) + " & ::" + jj.Bookmark(name) + ")")
+		if err != nil || len(base) == 0 {
+			continue
+		}
+		w.Base = base[0]
+		if err := r.Store.SaveWaiting(r.Root, w); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // LandWaiting lands the bookmarks that were waiting for parent.
