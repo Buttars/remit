@@ -60,6 +60,32 @@ func TestRemoveCleanWorkspace(t *testing.T) {
 	}
 }
 
+func TestCloseTabClosesEveryTabWithItsLabel(t *testing.T) {
+	e := testrepo.New(t)
+	e.Tab("w1", "idle")
+	e.RestoredTab("w1")
+
+	if err := e.Repo().CloseTab("w1"); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.TabCount("w1"); n != 0 {
+		t.Fatalf("%d tabs left, want 0", n)
+	}
+}
+
+func TestRelaunchOverLeftoverTabLeavesOne(t *testing.T) {
+	e := testrepo.New(t)
+	e.Workspace("w1", "master", "w1.txt", "one\n")
+	e.RestoredTab("w1")
+
+	if err := e.Repo().Relaunch("td-1", "w1", "claude", "go", state.Session{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.TabCount("w1"); n != 1 || e.Restored["ai · proj-w1"] != 0 {
+		t.Fatalf("%d tabs (%d restored), want only the new one", n, e.Restored["ai · proj-w1"])
+	}
+}
+
 func TestCreateRegistersRepo(t *testing.T) {
 	e := testrepo.New(t)
 	repo := e.Repo()
