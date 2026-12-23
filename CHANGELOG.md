@@ -32,6 +32,11 @@ will follow semver once the first one ships.
   bookmarks, not tasks, and `--all` takes every in-review bookmark. td's close
   hook is `remit internal hook closed`. Point `TD_REVIEW_COMMAND`,
   `TD_GO_COMMAND` and `TD_CLOSE_HOOK` at these commands.
+- Every stop state names what resumes it: an agent gone, a failed pickup and a
+  rejection whose agent is gone name `remit run`, needs-info comments name the
+  field to add, and a rejection in an unregistered repo names how to register
+  it. `remit run`, `land` and `session tell` warn when watchd isn't running,
+  and `remit doctor` reports it.
 - `remit session go` on a task without a bookmark says whether it hasn't started,
   is being worked outside remit, or was finished outside it, and what to run.
   `remit run` refusals name the command that gets the task going.

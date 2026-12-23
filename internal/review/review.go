@@ -19,6 +19,7 @@ import (
 	"github.com/Buttars/kybern/internal/run"
 	"github.com/Buttars/kybern/internal/state"
 	"github.com/Buttars/kybern/internal/td"
+	"github.com/Buttars/kybern/internal/watchd"
 	"github.com/Buttars/kybern/internal/ws"
 )
 
@@ -311,16 +312,13 @@ func (rv Reviewer) Closed(cwd, id string) (stopped bool, err error) {
 	if err := rv.Store.QueueLand(repo.Root, t.Bookmark); err != nil {
 		return false, err
 	}
-	if !rv.Store.Held("watchd") {
-		fmt.Fprintf(os.Stderr, "remit: %s is queued, but watchd is not running, so it will not land until watchd starts: %s\n", t.Bookmark, StartWatchd)
+	if !watchd.Up(rv.Store) {
+		fmt.Fprintf(os.Stderr, "remit: %s is queued, but watchd is not running, so it will not land until watchd starts\n  run: %s\n", t.Bookmark, watchd.Start)
 		return true, nil
 	}
 	fmt.Printf("remit: watchd is landing %s\n", t.Bookmark)
 	return false, nil
 }
-
-// StartWatchd is how to start watchd, as its user service or by hand.
-const StartWatchd = "systemctl --user start ai-ws-watchd (or run remit watchd)"
 
 // fzf returns the lines the user picked; none when they cancelled.
 func fzf(lines []string, args ...string) ([]string, error) {

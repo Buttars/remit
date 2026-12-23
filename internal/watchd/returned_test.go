@@ -107,10 +107,10 @@ func TestRejectedWithClosedTabIsBlockedNotRelaunched(t *testing.T) {
 	if e.Tasks[0].Status != "blocked" {
 		t.Fatalf("status = %s, want blocked", e.Tasks[0].Status)
 	}
-	if got := e.Called("td", "block"); len(got) != 1 || !strings.Contains(got[0], "tab ai · proj-fix closed") {
+	if got := e.Called("td", "block"); len(got) != 1 || !strings.Contains(got[0], "tab ai · proj-fix closed. run: remit run td-1") {
 		t.Fatalf("block = %v", got)
 	}
-	if n := e.Called("herdr", "notification"); len(n) != 1 || !strings.Contains(n[0], "remit run td-1") {
+	if n := e.Called("herdr", "notification"); len(n) != 1 || !strings.Contains(n[0], "run: remit run td-1") {
 		t.Fatalf("notifications = %v, want the restart command once", n)
 	}
 	note, err := e.Store.ReturnNote(e.Root, "td-1")
@@ -170,6 +170,30 @@ func TestRejectedInOtherRepoIsToldThere(t *testing.T) {
 	msgs, _ := e.Store.Pending()
 	if len(msgs) != 1 || msgs[0].Repo != other || msgs[0].Name != "fix" {
 		t.Fatalf("queued = %v", msgs)
+	}
+}
+
+func TestRejectedInUnregisteredRepoNamesHowToRegisterIt(t *testing.T) {
+	t.Parallel()
+	e, d := rejectedEnv(t)
+	e.Tasks[0].Labels = append(e.Tasks[0].Labels, "repo:nope")
+	d.CheckAgents()
+	if n := e.Called("herdr", "notification"); len(n) != 1 || !strings.Contains(n[0], "run: remit pickup on, in repo nope") {
+		t.Fatalf("notifications = %v, want how to register the repo", n)
+	}
+}
+
+func TestRejectedInOtherRepoWithAgentGoneNamesTheDecision(t *testing.T) {
+	t.Parallel()
+	e, d := rejectedEnv(t)
+	e.Sh(e.Base, "jj", "git", "init", "other")
+	if err := e.Store.SaveRepo(filepath.Join(e.Base, "other")); err != nil {
+		t.Fatal(err)
+	}
+	e.Tasks[0].Labels = append(e.Tasks[0].Labels, "repo:other")
+	d.CheckAgents()
+	if n := e.Called("herdr", "notification"); len(n) != 1 || !strings.Contains(n[0], "decide: return the review to it by hand") {
+		t.Fatalf("notifications = %v, want the decision named", n)
 	}
 }
 

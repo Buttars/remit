@@ -440,3 +440,15 @@ func TestStatusRow(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsThatQueueWorkWarnWithoutWatchd(t *testing.T) {
+	var got []string
+	for _, c := range commands {
+		if c.queues {
+			got = append(got, c.name)
+		}
+	}
+	if want := []string{"run", "land", "session tell"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("queueing commands = %v, want %v", got, want)
+	}
+}

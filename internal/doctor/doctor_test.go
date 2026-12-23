@@ -17,6 +17,7 @@ import (
 	"github.com/Buttars/kybern/internal/state"
 	"github.com/Buttars/kybern/internal/td"
 	"github.com/Buttars/kybern/internal/testrepo"
+	"github.com/Buttars/kybern/internal/watchd"
 )
 
 type setup struct {
@@ -24,6 +25,8 @@ type setup struct {
 	cfg     config.Config
 	cfgErr  error
 	harness string
+	// watchdDown leaves watchd's lock free, as when it isn't running.
+	watchdDown bool
 }
 
 func spec(id, status string, labels ...string) td.Task {
@@ -42,6 +45,13 @@ func report(t *testing.T, arrange func(s *setup)) doctor.Report {
 	e.Deps = map[string][]string{}
 	s := &setup{e: e, harness: "claude"}
 	arrange(s)
+	if !s.watchdDown {
+		unlock, ok, err := e.Store.TryLock("watchd")
+		if err != nil || !ok {
+			t.Fatalf("holding watchd's lock: ok = %v, err = %v", ok, err)
+		}
+		defer unlock()
+	}
 	rep, err := doctor.Check(doctor.Env{R: e.Runner(), Repo: e.Repo(), Tasks: td.TD{R: e.Runner(), Dir: e.Root},
 		Cfg: s.cfg, CfgErr: s.cfgErr, Harness: s.harness, Version: "1.2.3"})
 	if err != nil {
@@ -275,6 +285,16 @@ func TestHealthyRepoHasNoFindings(t *testing.T) {
 	})
 	if len(fs) != 0 {
 		t.Fatalf("findings = %+v", fs)
+	}
+}
+
+func TestWatchdNotRunning(t *testing.T) {
+	fs := run(t, func(s *setup) {
+		s.cfg.Agents = map[string]map[string]config.Session{"build": {"claude": {}}}
+		s.watchdDown = true
+	})
+	if len(fs) != 1 || fs[0].Kind != doctor.KindWatchd || fs[0].Fix != watchd.Start {
+		t.Fatalf("findings = %+v, want watchd reported with how to start it", fs)
 	}
 }
 

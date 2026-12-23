@@ -13,6 +13,8 @@ type command struct {
 	min, max int
 	// raw commands run without a config that parses.
 	raw, hidden bool
+	// queues commands leave work for watchd, so warn when it isn't running.
+	queues bool
 	// check refuses a bad command line before anything runs or is logged.
 	check func(parsed) error
 	run   func(*cli, parsed) error
@@ -36,7 +38,7 @@ var groups = map[string]bool{"session": true, "task": true, "internal": true}
 var commands = []*command{
 	{name: "run", usage: "WORK [--on BOOKMARK] [--no-focus] [--force]", stage: stageRun,
 		summary: "start a session on a task, or restart one",
-		flags:   flags{"--on": true, "--no-focus": false, "--force": false}, min: 1, max: 1, run: runCmd,
+		flags:   flags{"--on": true, "--no-focus": false, "--force": false}, min: 1, max: 1, queues: true, run: runCmd,
 		detail: `WORK is a task ID, or a bookmark name, which starts that bookmark's open task.
 
 A task without a bookmark gets workspace ../<repo>-NAME and bookmark NAME, a slug
@@ -89,7 +91,7 @@ Closing the last open task on a bookmark queues it for watchd to land; when they
 are all plan tasks, the bookmark and workspace are dropped instead.`},
 	{name: "land", usage: "WORK", stage: stageLand,
 		summary: "recovery: retry a landing that was refused",
-		min:     1, max: 1, run: landCmd,
+		min:     1, max: 1, queues: true, run: landCmd,
 		detail: `Approval is the normal path: it queues the bookmark and watchd lands it. A
 refused landing names this command.
 Refused while any task on the bookmark is not approved (closed). A refusal its
@@ -139,7 +141,7 @@ merged, or no task and no tab), a dev shell Remit didn't allow because its
 $HERDR_AGENT or a configured harness Remit doesn't know (claude, opencode), an
 agent without settings for $HERDR_AGENT's harness, an invalid ai-ws.max-agents,
 a GitHub account it can't resolve or gh has no token for. State: a record that
-does not parse, which Remit skips.
+does not parse, which Remit skips, and watchd not running.
 
 It changes nothing, and exits 1 when it finds anything. --json prints
 {context: {repo, adapters, account, version}, findings: [{kind, subject,
@@ -157,7 +159,7 @@ Remit knows, it also returns a rejected task's review comments to its session,
 blocks a task whose session is gone ("agent gone") or whose stacked bookmark a
 rebase left conflicted, relays PR review comments, failing checks and merge
 conflicts, and starts sessions with pickup on. remit help config lists its
-intervals.`},
+intervals. run, land and session tell warn when it isn't running.`},
 	{name: "session go", usage: "[WORK]", stage: stageSession,
 		summary: "focus the session's tab",
 		max:     1, run: goCmd,
@@ -167,7 +169,7 @@ one has no tab: the error says why and what to run. td monitor's o runs it
 (TD_GO_COMMAND).`},
 	{name: "session tell", usage: "WORK -m TEXT", stage: stageSession,
 		summary: "queue a message for the session, delivered once it is idle",
-		flags:   flags{"-m": true}, min: 1, max: 1, check: checkMessage, run: tellCmd,
+		flags:   flags{"-m": true}, min: 1, max: 1, queues: true, check: checkMessage, run: tellCmd,
 		detail: `-m - reads the message from stdin.`},
 	{name: "task verdict", usage: "pass|fail|gap -m TEXT | steered", stage: stageTask,
 		summary: "a validate session's verdict on its task or epic",

@@ -213,11 +213,11 @@ func NeedsInfoActions(tasks []td.Task, known []string) []Action {
 		switch {
 		case t.Type == "epic" && t.Status != "closed":
 			out = append(out, Action{ID: t.ID, Add: true, Comment: fmt.Sprintf(
-				"Needs info: add %s. The epic will not be validated until then.",
+				"Needs info: the epic will not be validated until it is specified. decide: add %s",
 				strings.Join(missing, " and "))})
 		case t.Type != "epic" && t.Status == "open" && t.Label("bookmark") == "":
 			out = append(out, Action{ID: t.ID, Add: true, Comment: fmt.Sprintf(
-				"Needs info: add %s. No agent will pick this task up until then.",
+				"Needs info: no agent will pick this task up until it is specified. decide: add %s",
 				strings.Join(missing, " and "))})
 		}
 	}

@@ -181,11 +181,11 @@ func TestNeedsInfoActions(t *testing.T) {
 	if len(got) != 3 || got[0].ID != "bare" || got[1].ID != "no-ac" || got[2].ID != "epic" || !got[0].Add || !got[1].Add || !got[2].Add {
 		t.Fatalf("actions = %+v, want add on bare, no-ac and epic", got)
 	}
-	if !strings.Contains(got[0].Comment, "description and acceptance criteria") ||
+	if !strings.Contains(got[0].Comment, "decide: add description and acceptance criteria") ||
 		strings.Contains(got[1].Comment, "description") {
 		t.Fatalf("comments don't name the missing fields: %q / %q", got[0].Comment, got[1].Comment)
 	}
-	if !strings.Contains(got[2].Comment, "acceptance criteria") || !strings.Contains(got[2].Comment, "validated") {
+	if !strings.Contains(got[2].Comment, "decide: add acceptance criteria") || !strings.Contains(got[2].Comment, "validated") {
 		t.Fatalf("epic comment = %q", got[2].Comment)
 	}
 

@@ -53,8 +53,9 @@ never leaves half a record.
 
 These break the rules today. Each is a task.
 
-- **Stop states without a command:** agent gone, a failed pickup, needs-info,
-  a rejection in an unknown repo, and watchd not running (no warning outside
-  `approve`).
+- **Commands the table names that don't exist yet.** Until `remit repo add`
+  ships, a rejection in an unregistered repo names `remit pickup on` in that
+  repo, which registers it. Until the service is renamed, watchd not running
+  names `systemctl --user start ai-ws-watchd`.
 - **No service ships.** The README documents a hand-written systemd unit; the
   Nix module doesn't exist yet.
