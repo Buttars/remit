@@ -1,4 +1,4 @@
-// Package td wraps the td task CLI calls td-review needs.
+// Package td wraps the td task CLI calls Remit needs.
 package td
 
 import (

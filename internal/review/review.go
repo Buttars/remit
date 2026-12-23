@@ -26,7 +26,7 @@ type Reviewer struct {
 	R        run.Runner
 	Store    state.Store
 	Projects string // ~/Projects
-	TD       td.TD  // runs where td-review was started
+	TD       td.TD  // runs where the command was started
 }
 
 // Target is where a task's work lives.
@@ -53,15 +53,30 @@ func targetOf(task td.Task) Target {
 	return Target{Bookmark: task.Label("bookmark"), Repo: task.Label("repo")}
 }
 
-// TaskTarget resolves a task to its bookmark.
-func (rv Reviewer) TaskTarget(id string) (Target, error) {
-	task, err := rv.TD.Show(id)
+// Resolve reads WORK, a task ID or a bookmark name, as the bookmark it names.
+// A value that is both is read as a task ID. A bookmark name is in another
+// repo only when every task carrying it names that repo.
+func (rv Reviewer) Resolve(work string) (Target, error) {
+	if task, err := rv.TD.Show(work); err == nil {
+		t := targetOf(task)
+		if t.Bookmark == "" {
+			return t, noBookmark(task)
+		}
+		return t, nil
+	}
+	on, err := rv.TD.WithLabel("bookmark:" + work)
 	if err != nil {
 		return Target{}, err
 	}
-	t := targetOf(task)
-	if t.Bookmark == "" {
-		return t, noBookmark(task)
+	t := Target{Bookmark: work}
+	if len(on) > 0 {
+		t.Repo = on[0].Label("repo")
+	}
+	for _, task := range on {
+		if task.Label("repo") != t.Repo {
+			t.Repo = ""
+			break
+		}
 	}
 	return t, nil
 }
@@ -121,6 +136,19 @@ func (rv Reviewer) Go(dir string, t Target) error {
 }
 
 func pick(tasks []td.Task, kind string) (Target, error) {
+	lines, err := bookmarkLines(tasks, kind)
+	if err != nil {
+		return Target{}, err
+	}
+	picked, err := fzf(lines, "--delimiter", "\t", "--with-nth", "1,3")
+	if err != nil || len(picked) == 0 {
+		return Target{}, err
+	}
+	return lineTarget(picked[0]), nil
+}
+
+// bookmarkLines lists "Bookmark\tRepo\tTasks" for each bookmark tasks carry.
+func bookmarkLines(tasks []td.Task, kind string) ([]string, error) {
 	groups := map[Target][]string{}
 	for _, task := range tasks {
 		if t := targetOf(task); t.Bookmark != "" {
@@ -132,19 +160,19 @@ func pick(tasks []td.Task, kind string) (Target, error) {
 		}
 	}
 	if len(groups) == 0 {
-		return Target{}, fmt.Errorf("no %s task has a bookmark: label", kind)
+		return nil, fmt.Errorf("no %s task has a bookmark: label", kind)
 	}
 	var lines []string
 	for t, titles := range groups {
 		lines = append(lines, t.Bookmark+"\t"+t.Repo+"\t"+strings.Join(titles, " · "))
 	}
 	sort.Strings(lines)
-	picked, err := fzf(lines, "--delimiter", "\t", "--with-nth", "1,3")
-	if err != nil || len(picked) == 0 {
-		return Target{}, err
-	}
-	f := strings.Split(picked[0], "\t")
-	return Target{Bookmark: f[0], Repo: f[1]}, nil
+	return lines, nil
+}
+
+func lineTarget(line string) Target {
+	f := strings.Split(line, "\t")
+	return Target{Bookmark: f[0], Repo: f[1]}
 }
 
 // ShowDiff pipes the bookmark's own commits into diffnav. The base is the
@@ -177,10 +205,11 @@ func (rv Reviewer) ShowDiff(dir string, t Target) error {
 	return nav.Run()
 }
 
-// Approve approves in-review tasks of the current workspace's bookmark, or,
-// outside an ai-ws workspace, of any bookmark: all of them (workspace only),
-// or those picked with fzf. flags go to `td approve`.
-func (rv Reviewer) Approve(cwd string, all bool, flags []string) error {
+// Approve approves the in-review tasks on each of targets, with message as
+// td's reason when it is set. Without targets it approves the current
+// workspace's bookmark; outside a workspace, every in-review bookmark with
+// all, else those picked with fzf.
+func (rv Reviewer) Approve(cwd string, targets []Target, all bool, message string) error {
 	j := jj.JJ{R: rv.R, Dir: cwd}
 	root, err := j.WorkspaceRoot("default")
 	if err != nil {
@@ -191,39 +220,48 @@ func (rv Reviewer) Approve(cwd string, all bool, flags []string) error {
 		return err
 	}
 	repo := filepath.Base(root)
-	bookmark := ""
-	if here != root {
-		bookmark = strings.TrimPrefix(filepath.Base(here), repo+"-")
-	} else if all {
-		return fmt.Errorf("--all approves one workspace's tasks; run it in ../%s-NAME, or pick tasks without it", repo)
-	}
 	tasks, err := rv.TD.InReview()
 	if err != nil {
 		return err
 	}
-	lines := approvable(tasks, bookmark, repo)
-	if len(lines) == 0 {
-		if bookmark == "" {
-			return fmt.Errorf("no in-review task has a bookmark: label")
-		}
-		return fmt.Errorf("no in-review task has label bookmark:%s", bookmark)
+	if len(targets) == 0 && here != root {
+		targets = []Target{{Bookmark: strings.TrimPrefix(filepath.Base(here), repo+"-")}}
 	}
-	if !all {
-		if lines, err = fzf(lines, "--multi", "--delimiter", "\t", "--prompt", "approve> "); err != nil || len(lines) == 0 {
+	if len(targets) == 0 {
+		lines, err := bookmarkLines(tasks, "in-review")
+		if err != nil {
 			return err
 		}
+		if !all {
+			if lines, err = fzf(lines, "--multi", "--delimiter", "\t", "--with-nth", "1,3", "--prompt", "approve> "); err != nil || len(lines) == 0 {
+				return err
+			}
+		}
+		for _, l := range lines {
+			targets = append(targets, lineTarget(l))
+		}
 	}
-	args := []string{"approve"}
-	for _, l := range lines {
-		args = append(args, strings.SplitN(l, "\t", 2)[0])
+	var ids []string
+	for _, t := range targets {
+		on := approvable(tasks, t, repo)
+		if len(on) == 0 {
+			return fmt.Errorf("no in-review task has label bookmark:%s, so there is nothing to approve on it\nrun: remit status", t.Bookmark)
+		}
+		for _, id := range on {
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
 	}
-	for _, w := range validatingWarnings(tasks, args[1:]) {
+	for _, w := range validatingWarnings(tasks, ids) {
 		fmt.Fprintln(os.Stderr, w)
 	}
-	cmd := exec.Command("td", append(args, flags...)...)
-	cmd.Dir = rv.TD.Dir
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	args := append([]string{"approve"}, ids...)
+	if message != "" {
+		args = append(args, "--reason", message)
+	}
+	_, err = rv.R.Run(run.Cmd{Dir: rv.TD.Dir, Name: "td", Args: args, Show: true})
+	return err
 }
 
 // Closed is TD_CLOSE_HOOK: once every task labelled with the closed task's
@@ -256,7 +294,7 @@ func (rv Reviewer) Closed(cwd, id string) (stopped bool, err error) {
 		plans = plans && pickup.IsPlan(other)
 	}
 	if len(pending) > 0 {
-		fmt.Printf("td-review: %s lands once these are closed too: %s\n", t.Bookmark, strings.Join(pending, ", "))
+		fmt.Printf("remit: %s lands once these are closed too: %s\n", t.Bookmark, strings.Join(pending, ", "))
 		return false, nil
 	}
 	dir, err := t.Dir(rv.Projects, cwd)
@@ -274,10 +312,10 @@ func (rv Reviewer) Closed(cwd, id string) (stopped bool, err error) {
 		return false, err
 	}
 	if !rv.Store.Held("watchd") {
-		fmt.Fprintf(os.Stderr, "td-review: %s is queued, but watchd is not running, so it will not land until watchd starts: %s\n", t.Bookmark, StartWatchd)
+		fmt.Fprintf(os.Stderr, "remit: %s is queued, but watchd is not running, so it will not land until watchd starts: %s\n", t.Bookmark, StartWatchd)
 		return true, nil
 	}
-	fmt.Printf("td-review: watchd is landing %s\n", t.Bookmark)
+	fmt.Printf("remit: watchd is landing %s\n", t.Bookmark)
 	return false, nil
 }
 
@@ -313,26 +351,22 @@ func validatingWarnings(tasks []td.Task, ids []string) []string {
 	var out []string
 	for _, task := range tasks {
 		if ws.IsValidating(task) && slices.Contains(ids, task.ID) {
-			out = append(out, "td-review: warning: "+task.ID+" is still validating; approving it anyway")
+			out = append(out, "remit: warning: "+task.ID+" is still validating; approving it anyway")
 		}
 	}
 	return out
 }
 
-// approvable lists "ID\tTitle" for the in-review tasks of bookmark in repo,
-// or "ID\tTitle\tBookmark" for those of every bookmark when bookmark is "".
-func approvable(tasks []td.Task, bookmark, repo string) []string {
-	var lines []string
+// approvable lists the IDs of tasks on target. A target in the current repo
+// also takes tasks whose repo: label names it, repo.
+func approvable(tasks []td.Task, target Target, repo string) []string {
+	var ids []string
 	for _, task := range tasks {
 		t := targetOf(task)
-		if t.Bookmark == "" || bookmark != "" && (t.Bookmark != bookmark || t.Repo != "" && t.Repo != repo) {
+		if t.Bookmark != target.Bookmark || t.Repo != target.Repo && (target.Repo != "" || t.Repo != repo) {
 			continue
 		}
-		line := task.ID + "\t" + task.Title
-		if bookmark == "" {
-			line += "\t" + t.Bookmark
-		}
-		lines = append(lines, line)
+		ids = append(ids, task.ID)
 	}
-	return lines
+	return ids
 }

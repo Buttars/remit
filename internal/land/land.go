@@ -61,7 +61,7 @@ const userLands = "Don't land it yourself: the user lands it with `remit land`."
 
 // unapproved lists the tasks on bookmark NAME in this repo that are not
 // closed. Tasks kept in another repo's td database (repo: labels) aren't
-// visible here; td-review checked those before queueing the landing.
+// visible here; the close hook checked those before queueing the landing.
 func (l *Lander) unapproved(name string) ([]string, error) {
 	r := l.Repo
 	tasks, err := td.TD{R: r.JJ.R, Dir: r.Root}.WithLabel("bookmark:" + name)
@@ -93,7 +93,7 @@ func (l *Lander) Land(name string) error {
 	if pending, err := l.unapproved(name); err != nil {
 		return err
 	} else if len(pending) > 0 {
-		l.ask(name, "not landed: not approved: "+strings.Join(pending, ", ")+"; approving the last of them lands it (td-review approve)")
+		l.ask(name, "not landed: not approved: "+strings.Join(pending, ", ")+"; approving the last of them lands it (remit approve)")
 		return ErrNotLanded
 	}
 

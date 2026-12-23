@@ -250,12 +250,132 @@ func TestApprovable(t *testing.T) {
 		{ID: "td-c", Title: "C", Labels: []string{"bookmark:w1", "repo:other"}},
 		{ID: "td-d", Title: "D"},
 	}
-	if got := approvable(tasks, "w1", "proj"); !slices.Equal(got, []string{"td-a\tA"}) {
-		t.Errorf("in workspace w1: %q", got)
+	cases := []struct {
+		target Target
+		repo   string
+		want   []string
+	}{
+		{Target{Bookmark: "w1"}, "proj", []string{"td-a"}},
+		{Target{Bookmark: "w1"}, "other", []string{"td-a", "td-c"}},
+		{Target{Bookmark: "w1", Repo: "other"}, "proj", []string{"td-c"}},
+		{Target{Bookmark: "w3"}, "proj", nil},
 	}
-	want := []string{"td-a\tA\tw1", "td-b\tB\tw2", "td-c\tC\tw1"}
-	if got := approvable(tasks, "", "proj"); !slices.Equal(got, want) {
-		t.Errorf("outside a workspace: %q, want %q", got, want)
+	for _, c := range cases {
+		if got := approvable(tasks, c.target, c.repo); !slices.Equal(got, c.want) {
+			t.Errorf("approvable(%+v) in %s = %q, want %q", c.target, c.repo, got, c.want)
+		}
+	}
+}
+
+func TestResolve(t *testing.T) {
+	e := testrepo.New(t)
+	e.Tasks = []td.Task{
+		{ID: "td-1", Status: "in_review", Labels: []string{"bookmark:w1"}},
+		{ID: "td-2", Status: "open"},
+		{ID: "td-3", Status: "in_review", Labels: []string{"bookmark:far", "repo:other"}},
+		{ID: "td-4", Status: "closed", Labels: []string{"bookmark:far", "repo:other"}},
+		{ID: "td-5", Status: "closed", Labels: []string{"bookmark:split", "repo:other"}},
+		{ID: "td-6", Status: "closed", Labels: []string{"bookmark:split"}},
+	}
+	rv := Reviewer{R: e.Runner(), Store: e.Store, TD: td.TD{R: e.Runner(), Dir: e.Root}}
+	cases := []struct {
+		work string
+		want Target
+		err  string
+	}{
+		{"td-1", Target{Bookmark: "w1"}, ""},
+		{"w1", Target{Bookmark: "w1"}, ""},
+		{"far", Target{Bookmark: "far", Repo: "other"}, ""},
+		{"split", Target{Bookmark: "split"}, ""},
+		{"unknown", Target{Bookmark: "unknown"}, ""},
+		{"td-2", Target{}, "td-2 hasn't started"},
+	}
+	for _, c := range cases {
+		got, err := rv.Resolve(c.work)
+		if got != c.want || (err == nil) != (c.err == "") || err != nil && !strings.HasPrefix(err.Error(), c.err) {
+			t.Errorf("Resolve(%s) = %+v, %v; want %+v, %q", c.work, got, err, c.want, c.err)
+		}
+	}
+}
+
+// fakeFZF puts an fzf on PATH that picks the input lines starting with each
+// of picks, and records its arguments.
+func fakeFZF(t *testing.T, picks ...string) (args string) {
+	bin := t.TempDir()
+	args = filepath.Join(bin, "args")
+	script := "#!/bin/sh\necho \"$@\" > " + args + "\nin=$(cat)\n"
+	for _, p := range picks {
+		script += "printf '%s\\n' \"$in\" | grep '^" + p + "\t'\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, "fzf"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return args
+}
+
+func TestApprove(t *testing.T) {
+	e := testrepo.New(t)
+	e.Workspace("w1", "master", "w1.txt", "one\n")
+	e.Tasks = []td.Task{
+		{ID: "td-a", Status: "in_review", Labels: []string{"bookmark:w1"}},
+		{ID: "td-b", Status: "in_review", Labels: []string{"bookmark:w1", ws.ValidateLabel, ws.Validating}},
+		{ID: "td-c", Status: "in_review", Labels: []string{"bookmark:w2"}},
+		{ID: "td-d", Status: "in_review", Labels: []string{"bookmark:w3"}},
+		{ID: "td-e", Status: "open", Labels: []string{"bookmark:w3"}},
+	}
+	tasks := slices.Clone(e.Tasks)
+	rv := Reviewer{R: e.Runner(), Store: e.Store, TD: td.TD{R: e.Runner(), Dir: e.Root}}
+	approved := func() []string {
+		calls := e.Called("td", "approve")
+		e.Calls = nil
+		return calls
+	}
+	cases := []struct {
+		name    string
+		cwd     string
+		targets []Target
+		all     bool
+		message string
+		picks   []string
+		want    []string
+		stderr  string
+	}{
+		{name: "in a workspace, its bookmark", cwd: e.WS("w1"), want: []string{"td approve td-a td-b"},
+			stderr: "remit: warning: td-b is still validating; approving it anyway"},
+		{name: "--all in a workspace is still its bookmark", cwd: e.WS("w1"), all: true, want: []string{"td approve td-a td-b"}},
+		{name: "named bookmarks, with a reason", cwd: e.WS("w1"), targets: []Target{{Bookmark: "w2"}, {Bookmark: "w3"}},
+			message: "looks right", want: []string{"td approve td-c td-d --reason looks right"}},
+		{name: "outside a workspace, every bookmark", cwd: e.Root, all: true, want: []string{"td approve td-a td-b td-c td-d"}},
+		{name: "outside a workspace, the picked ones", cwd: e.Root, picks: []string{"w2", "w3"}, want: []string{"td approve td-c td-d"}},
+		{name: "outside a workspace, none picked", cwd: e.Root, picks: nil, want: nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e.Tasks = slices.Clone(tasks)
+			args := fakeFZF(t, c.picks...)
+			var err error
+			stderr := captureStderr(t, func() { err = rv.Approve(c.cwd, c.targets, c.all, c.message) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := approved(); !slices.Equal(got, c.want) {
+				t.Fatalf("approved %q, want %q", got, c.want)
+			}
+			if !strings.Contains(stderr, c.stderr) {
+				t.Fatalf("stderr %q, want %q", stderr, c.stderr)
+			}
+			_, err = os.Stat(args)
+			if picked := err == nil; picked != (c.cwd == e.Root && !c.all) {
+				t.Fatalf("fzf ran: %v", picked)
+			}
+		})
+	}
+	if err := rv.Approve(e.Root, []Target{{Bookmark: "w9"}}, false, ""); err == nil || !strings.Contains(err.Error(), "no in-review task has label bookmark:w9") {
+		t.Fatalf("approving a bookmark with nothing in review: %v", err)
+	}
+	if got := approved(); got != nil {
+		t.Fatalf("approved %q after a refusal", got)
 	}
 }
 

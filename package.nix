@@ -11,8 +11,8 @@
   fzf,
 }:
 
-# remit (jj workspaces per agent, landing, PR follow-up) and td-review (td
-# tasks to bookmarks). Stdlib-only Go, so there is no vendorHash to maintain.
+# remit: jj workspaces per agent, td task review, landing and PR follow-up.
+# Stdlib-only Go, so there is no vendorHash to maintain.
 buildGoModule {
   pname = "remit";
   version = "0.1.0";

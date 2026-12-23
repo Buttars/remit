@@ -72,7 +72,7 @@ characters, no trailing period.
 - **Types:** `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`,
   `chore`. A cut feature is `chore`; a redesign is `feat`.
 - **Scope:** the one `internal/` package or `cmd/` binary the change is about
-  (`watchd`, `land`, `td-review`), or `adr` for an ADR. Omit it when the
+  (`watchd`, `land`, `remit`), or `adr` for an ADR. Omit it when the
   change spans several.
 - **Body:** omit it, except `Fixes #<number>` or `Refs #<number>` when the
   change serves a GitHub issue.

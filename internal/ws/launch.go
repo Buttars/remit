@@ -166,7 +166,7 @@ func Unmanaged(t td.Task) bool {
 // Unlike ready, --force does not override it.
 func startable(t td.Task, known []string) error {
 	if b := t.Label("bookmark"); b != "" {
-		return fmt.Errorf("%s already has agent %s; press o in td monitor or run td-review go %s to reach it", t.ID, b, t.ID)
+		return fmt.Errorf("%s already has agent %s; press o in td monitor or run remit session go %s to reach it", t.ID, b, t.ID)
 	}
 	switch t.Status {
 	case "open", "in_progress":

@@ -21,13 +21,14 @@ type command struct {
 // The main help lists commands by journey stage, in this order.
 const (
 	stageRun     = "RUN WORK"
+	stageReview  = "REVIEW"
 	stageLand    = "LAND AND RECOVER"
 	stageOperate = "OPERATE"
 	stageSession = "REACH A SESSION"
 	stageTask    = "IN A SESSION (remit task)"
 )
 
-var stages = []string{stageRun, stageLand, stageOperate, stageSession, stageTask}
+var stages = []string{stageRun, stageReview, stageLand, stageOperate, stageSession, stageTask}
 
 // groups are the nouns whose commands are two words.
 var groups = map[string]bool{"session": true, "task": true, "internal": true}
@@ -68,6 +69,24 @@ of whose open children could start (each child is listed with what stops it).
 be picked up: open, specified, without the hold or needs-info label, not
 deferred, without a bookmark: label, and with every dependency in review or
 closed. Higher priority goes first, then older. remit help labels has more.`},
+	{name: "diff", usage: "[WORK]", stage: stageReview,
+		summary: "open a bookmark's own commits in diffnav",
+		max:     1, run: diffCmd,
+		detail: `The diff starts at the nearest bookmark below, so a stacked bookmark shows only
+its own work, and it takes in commits the session made past the bookmark, which
+land with it. Uncommitted work in the workspace doesn't show. Without WORK, pick
+among the bookmarks of in-review tasks. td monitor's d runs it on the selected
+task (TD_REVIEW_COMMAND).`},
+	{name: "approve", usage: "[WORK...] [--all] [-m TEXT]", stage: stageReview,
+		summary: "approve the in-review tasks on each bookmark",
+		flags:   flags{"--all": false, "-m": true}, max: -1, check: checkApprove, run: approveCmd,
+		detail: `Every in-review task on each WORK's bookmark is approved with td approve, -m
+being the reason. Inside a workspace, WORK defaults to its bookmark. Outside
+one, pick among every bookmark with an in-review task, or take them all with
+--all. A task still validating is approved after a warning.
+
+Closing the last open task on a bookmark queues it for watchd to land; when they
+are all plan tasks, the bookmark and workspace are dropped instead.`},
 	{name: "land", usage: "WORK", stage: stageLand,
 		summary: "recovery: retry a landing that was refused",
 		min:     1, max: 1, run: landCmd,
@@ -119,7 +138,7 @@ array of {kind, subject, message, fix}.`},
 	{name: "log", usage: "[-f]", stage: stageOperate,
 		summary: "print the debug log, or follow it with -f",
 		flags:   flags{"-f": false}, max: 0, raw: true, run: logCmd,
-		detail: `Every remit and td-review run with its outcome, notifications, messages queued
+		detail: `Every remit run with its outcome, notifications, messages queued
 for and delivered to sessions, and the errors watchd carries on past.`},
 	{name: "watchd", usage: "", stage: stageOperate,
 		summary: "run the background service (normally started for you)",
@@ -130,6 +149,13 @@ blocks a task whose session is gone ("agent gone") or whose stacked bookmark a
 rebase left conflicted, relays PR review comments, failing checks and merge
 conflicts, and starts sessions with pickup on. remit help config lists its
 intervals.`},
+	{name: "session go", usage: "[WORK]", stage: stageSession,
+		summary: "focus the session's tab",
+		max:     1, run: goCmd,
+		detail: `It focuses the agent's pane in the bookmark's tab, or the tab when no agent runs
+there. Without WORK, pick among open tasks that have a bookmark. A task without
+one has no tab: the error says why and what to run. td monitor's o runs it
+(TD_GO_COMMAND).`},
 	{name: "session tell", usage: "WORK -m TEXT", stage: stageSession,
 		summary: "queue a message for the session, delivered once it is idle",
 		flags:   flags{"-m": true}, min: 1, max: 1, check: checkMessage, run: tellCmd,
@@ -151,6 +177,12 @@ that tells watchd a session wrote it, so it isn't relayed back.`},
 	{name: "internal session-exec", usage: "[--record TASK] AGENT -- COMMAND...", hidden: true,
 		summary: "open an opencode session created in AGENT",
 		flags:   flags{"--record": true}, min: 2, max: -1, check: checkSessionExec, run: sessionExecCmd},
+	{name: "internal hook", usage: "closed ID", hidden: true,
+		summary: "td's close hook: queue the bookmark for watchd once its tasks are closed",
+		min:     2, max: 2, check: checkHook, run: hookClosedCmd,
+		detail: `Once every task labelled with the closed task's bookmark is closed, it queues the
+bookmark for watchd to land, warning when watchd isn't running, or drops it when
+they are all plan tasks.`},
 }
 
 // lookup finds the command args name and returns the arguments after its
@@ -227,14 +259,6 @@ Free text goes in -m TEXT, or -m - to read it from stdin.
 				}
 			}
 		}
-		if stage == stageRun {
-			b.WriteString(`
-REVIEW (td-review, until it folds into remit)
-  td-review ID | td-review     open a bookmark's diff, or pick one in review
-  td-review approve [--all]    approve the bookmark's in-review tasks
-  td-review go [ID]            focus the tab of a task's session
-`)
-		}
 	}
 	b.WriteString(`
 remit help COMMAND    one command in full
@@ -261,10 +285,11 @@ const labelsHelp = `LABELS
   validating      set by watchd while a task is validated.
 
 HOW IT FITS TOGETHER
-  In td monitor, d runs td-review on the selected task to read the bookmark's
-  diff, and o jumps to its session. Closing the last task with that bookmark
-  queues it, and watchd lands it within seconds; watchd is the only landing
-  path, so td approve warns when it is not running. In PR mode the session stays
+  In td monitor, d runs remit diff on the selected task to read the bookmark's
+  diff, and o runs remit session go to jump to its session. Closing the last
+  task with that bookmark queues it, and watchd lands it within seconds; watchd
+  is the only landing path, so approval warns when it is not running. In PR
+  mode the session stays
   until the PR merges: watchd relays review comments, failing checks and
   merge conflicts to it. After the merge, or a push to trunk, the workspace and
   tab go at once; the session's handoff is the record of what it did. Stacked
@@ -300,7 +325,7 @@ VALIDATION (validate)
   validating label comes off, and the workspace, tab and bookmark go once the
   session is idle. A session gone without a verdict is replaced; each review is
   validated once. Validate sessions count against ai-ws.max-agents.
-  td-review approve warns before approving a validating task, but approves it.
+  remit approve warns before approving a validating task, but approves it.
 
   Every epic is validated, against its acceptance criteria, once all its tasks
   are in review or closed: on the top of their stack, in workspace
@@ -323,7 +348,8 @@ UNATTENDED PICKUP (remit pickup on)
 
 const configHelp = `SETUP, ON EACH MACHINE
   1. Switch to a configuration that includes the ai capability, then open a new
-     shell (td's hooks come from TD_REVIEW_COMMAND and TD_CLOSE_HOOK).
+     shell (td's hooks come from TD_REVIEW_COMMAND, TD_GO_COMMAND,
+     TD_SEND_COMMAND and TD_CLOSE_HOOK, which call remit).
   2. Check watchd runs: systemctl --user status ai-ws-watchd (Linux),
      launchctl list | grep ai-ws (macOS).
   3. Log gh in to every GitHub account you use (gh auth login; gh auth status
