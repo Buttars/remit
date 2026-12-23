@@ -21,7 +21,7 @@ Remit runs on Linux or macOS and drives these tools from `PATH`:
 | [herdr](https://herdr.dev)                               | the tabs sessions run in                    |
 | [gh](https://cli.github.com/), logged in                 | PRs, reviews and checks                     |
 | claude or opencode                                       | the agent harness                           |
-| diffnav, fzf                                             | `td-review`'s diff viewer and picker        |
+| diffnav, fzf                                             | `remit diff`'s viewer and the pickers       |
 | direnv, devenv (optional)                                | trusted dev shells in new workspaces        |
 
 Repos must use jj with a GitHub remote, and `trunk()` must resolve.
@@ -34,21 +34,20 @@ full home-manager setup: environment, config file and the watchd service.
 
 ## Install without Nix
 
-1. Install the binaries:
+1. Install the binary and td:
 
    ```sh
    go install github.com/Buttars/kybern/cmd/remit@latest
-   go install github.com/Buttars/kybern/cmd/td-review@latest
    git clone -b nix https://github.com/Buttars/td && (cd td && go install .)
    ```
 
 2. Point td's hooks at Remit in your shell profile:
 
    ```sh
-   export TD_REVIEW_COMMAND="td-review"
-   export TD_GO_COMMAND="td-review go"
    export TD_SEND_COMMAND="remit run --no-focus"
-   export TD_CLOSE_HOOK="td-review --closed"
+   export TD_REVIEW_COMMAND="remit diff"
+   export TD_GO_COMMAND="remit session go"
+   export TD_CLOSE_HOOK="remit internal hook closed"
    export HERDR_AGENT=opencode   # or claude (the default)
    ```
 
@@ -112,8 +111,8 @@ remit run <id>         # start a session on it now
 remit pickup on        # or let watchd start sessions on specified tasks itself
 ```
 
-Review with `td-review <id>` (or `d` in td monitor) and approve with
-`td approve <id>`; watchd lands the bookmark. `remit status` shows every
+Review with `remit diff <id>` (or `d` in td monitor) and approve with
+`remit approve <id>`; watchd lands the bookmark. `remit status` shows every
 workspace, its tasks, session, PR and CI. `remit help` covers the rest.
 
 ## Development

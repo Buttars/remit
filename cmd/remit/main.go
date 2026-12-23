@@ -21,6 +21,8 @@ import (
 	"github.com/Buttars/kybern/internal/doctor"
 	"github.com/Buttars/kybern/internal/land"
 	"github.com/Buttars/kybern/internal/logx"
+	"github.com/Buttars/kybern/internal/monitor"
+	"github.com/Buttars/kybern/internal/review"
 	"github.com/Buttars/kybern/internal/run"
 	"github.com/Buttars/kybern/internal/state"
 	"github.com/Buttars/kybern/internal/status"
@@ -365,6 +367,115 @@ func doctorCmd(c *cli, p parsed) error {
 		return errQuiet
 	}
 	return nil
+}
+
+func (c *cli) reviewer() (review.Reviewer, string, error) {
+	cwd, err := c.dir()
+	if err != nil {
+		return review.Reviewer{}, "", err
+	}
+	store := state.Default()
+	if c.repo != nil {
+		store = c.repo.Store
+	}
+	home, _ := os.UserHomeDir()
+	return review.Reviewer{R: c.runner(), Store: store, Projects: filepath.Join(home, "Projects"),
+		TD: td.TD{R: c.runner(), Dir: cwd}}, cwd, nil
+}
+
+// target is WORK's bookmark, or the one picked among pick's when WORK isn't
+// given. An empty bookmark means the user cancelled the picker.
+func target(rv review.Reviewer, p parsed, pick func() (review.Target, error)) (review.Target, error) {
+	if len(p.pos) == 0 {
+		return pick()
+	}
+	return rv.Resolve(p.pos[0])
+}
+
+func diffCmd(c *cli, p parsed) error {
+	rv, cwd, err := c.reviewer()
+	if err != nil {
+		return err
+	}
+	t, err := target(rv, p, rv.Pick)
+	if err != nil || t.Bookmark == "" {
+		return err
+	}
+	dir, err := t.Dir(rv.Projects, cwd)
+	if err != nil {
+		return err
+	}
+	return rv.ShowDiff(dir, t)
+}
+
+func goCmd(c *cli, p parsed) error {
+	rv, cwd, err := c.reviewer()
+	if err != nil {
+		return err
+	}
+	t, err := target(rv, p, rv.PickOpen)
+	if err != nil || t.Bookmark == "" {
+		return err
+	}
+	dir, err := t.Dir(rv.Projects, cwd)
+	if err != nil {
+		return err
+	}
+	return rv.Go(dir, t)
+}
+
+func checkApprove(p parsed) error {
+	if p.has("--all") && len(p.pos) > 0 {
+		return usagef("--all takes every in-review bookmark, so it takes no WORK")
+	}
+	if p.has("-m") {
+		return checkMessage(p)
+	}
+	return nil
+}
+
+func approveCmd(c *cli, p parsed) error {
+	var message string
+	if p.has("-m") {
+		var err error
+		if message, err = p.message(); err != nil {
+			return err
+		}
+	}
+	rv, cwd, err := c.reviewer()
+	if err != nil {
+		return err
+	}
+	var targets []review.Target
+	for _, work := range p.pos {
+		t, err := rv.Resolve(work)
+		if err != nil {
+			return err
+		}
+		targets = append(targets, t)
+	}
+	return rv.Approve(cwd, targets, p.has("--all"), message)
+}
+
+func checkHook(p parsed) error {
+	if p.pos[0] != "closed" {
+		return usagef("unknown hook %q: the only one is closed", p.pos[0])
+	}
+	return nil
+}
+
+// hookClosedCmd is td's close hook. It holds td monitor's screen when watchd
+// isn't running, so the warning about it is read.
+func hookClosedCmd(c *cli, p parsed) error {
+	rv, cwd, err := c.reviewer()
+	if err != nil {
+		return err
+	}
+	stopped, err := rv.Closed(cwd, p.pos[1])
+	if stopped {
+		monitor.Hold("remit")
+	}
+	return err
 }
 
 func tellCmd(c *cli, p parsed) error {

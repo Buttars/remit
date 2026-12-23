@@ -1,6 +1,6 @@
 // Package logx appends one line per event to ai-ws's debug log, shared by
-// ai-ws, td-review and watchd. td monitor redraws over a hook's output the
-// moment it exits, so a file is the only place a failed hook stays readable.
+// remit and watchd. td monitor redraws over a hook's output the moment it
+// exits, so a file is the only place a failed hook stays readable.
 package logx
 
 import (

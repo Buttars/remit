@@ -224,8 +224,8 @@ keyed by it. This replaces the `~/Projects/<dir>` convention and basename
 keys, under which two repos with the same name collide.
 
 Today registration records only the repo's root. The `repo:` label and state
-keys still use the directory's basename, and `td-review` resolves `repo:`
-under `~/Projects`.
+keys still use the directory's basename, and `remit diff`, `remit approve`,
+`remit session go` and the close hook resolve `repo:` under `~/Projects`.
 
 ## Event dispatch
 

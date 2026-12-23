@@ -17,7 +17,14 @@ will follow semver once the first one ships.
 
 ### Changed
 
-- `td-review go` on a task without a bookmark says whether it hasn't started,
+- td-review is folded into remit, and its binary is gone. `remit diff [WORK]`
+  opens a bookmark's diff, `remit session go [WORK]` focuses its session, and
+  `remit approve [WORK…] [--all] [-m TEXT]` approves every in-review task on
+  each bookmark, the workspace's own by default. Outside a workspace it picks
+  bookmarks, not tasks, and `--all` takes every in-review bookmark. td's close
+  hook is `remit internal hook closed`. Point `TD_REVIEW_COMMAND`,
+  `TD_GO_COMMAND` and `TD_CLOSE_HOOK` at these commands.
+- `remit session go` on a task without a bookmark says whether it hasn't started,
   is being worked outside remit, or was finished outside it, and what to run.
   `remit run` refusals name the command that gets the task going.
 - `remit doctor` no longer reports a task in review without a bookmark: it is

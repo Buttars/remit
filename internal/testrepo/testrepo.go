@@ -442,6 +442,18 @@ func (e *Env) td(args []string) (string, error) {
 			}
 		}
 		return "", fmt.Errorf("fake td: no task %s", args[1])
+	case "approve":
+		for _, id := range args[1:] {
+			if strings.HasPrefix(id, "-") {
+				break
+			}
+			i := slices.IndexFunc(e.Tasks, func(t td.Task) bool { return t.ID == id })
+			if i < 0 {
+				return "", fmt.Errorf("fake td: no task %s", id)
+			}
+			e.Tasks[i].Status = "closed"
+		}
+		return "", nil
 	case "unblock", "unstart":
 		for i := range e.Tasks {
 			if e.Tasks[i].ID == args[1] {

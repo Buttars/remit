@@ -91,7 +91,7 @@ func (d *Daemon) PollAll() {
 	}
 }
 
-// LandQueued lands the bookmarks td-review queued as their last task closed,
+// LandQueued lands the bookmarks the close hook queued as their last task closed,
 // so `td approve` doesn't wait on a fetch, rebase, push and PR. Each request
 // is tried once: Land reports its own failures with the command to retry.
 func (d *Daemon) LandQueued() {

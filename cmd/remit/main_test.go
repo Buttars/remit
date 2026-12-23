@@ -5,11 +5,14 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/Buttars/kybern/internal/run"
+	"github.com/Buttars/kybern/internal/td"
+	"github.com/Buttars/kybern/internal/testrepo"
 	"github.com/Buttars/kybern/internal/ws"
 )
 
@@ -64,7 +67,13 @@ func TestExitCodes(t *testing.T) {
 		{"remit", nil, 2, "remit: no command given"},
 		{"remit", []string{"some-name"}, 2, `remit: unknown command "some-name"`},
 		{"remit", []string{"task"}, 2, "remit: task needs a command"},
-		{"remit", []string{"session", "go"}, 2, `remit: unknown command "session go"`},
+		{"remit", []string{"session", "screen"}, 2, `remit: unknown command "session screen"`},
+		{"remit", []string{"diff", "a", "b"}, 2, "remit: wrong number of arguments\nusage: remit diff [WORK]"},
+		{"remit", []string{"session", "go", "a", "b"}, 2, "remit: wrong number of arguments"},
+		{"remit", []string{"approve", "b1", "--all"}, 2, "remit: --all takes every in-review bookmark, so it takes no WORK"},
+		{"remit", []string{"approve", "-m", " "}, 2, "remit: -m is empty"},
+		{"remit", []string{"internal", "hook", "opened", "td-1"}, 2, `remit: unknown hook "opened"`},
+		{"remit", []string{"internal", "hook", "closed"}, 2, "remit: wrong number of arguments"},
 		{"remit", []string{"run"}, 2, "remit: wrong number of arguments\nusage: remit run WORK"},
 		{"remit", []string{"run", "td-1", "td-2"}, 2, "remit: wrong number of arguments"},
 		{"remit", []string{"run", "td-1", "--bogus"}, 2, "remit: unknown flag --bogus"},
@@ -106,8 +115,8 @@ func TestExitCodes(t *testing.T) {
 func TestHelpListsCommandsByStage(t *testing.T) {
 	r, _ := invoke(t, "remit", "help")
 	last := -1
-	for _, want := range []string{"RUN WORK", "remit run WORK", "REVIEW", "LAND AND RECOVER", "remit land WORK",
-		"OPERATE", "remit status", "REACH A SESSION", "remit session tell", "IN A SESSION", "remit task verdict",
+	for _, want := range []string{"RUN WORK", "remit run WORK", "REVIEW", "remit diff [WORK]", "remit approve", "LAND AND RECOVER", "remit land WORK",
+		"OPERATE", "remit status", "REACH A SESSION", "remit session go [WORK]", "remit session tell", "IN A SESSION", "remit task verdict",
 		"remit help config", "remit help labels"} {
 		i := strings.Index(r.stdout, want)
 		if i < last {
@@ -277,5 +286,114 @@ func TestWork(t *testing.T) {
 		if got != tc.want || (err == nil) != (tc.err == "") || err != nil && !strings.HasPrefix(err.Error(), tc.err) {
 			t.Errorf("taskOf(%s) = %q, %v; want %q, %q", tc.work, got, err, tc.want, tc.err)
 		}
+	}
+}
+
+// call runs one command line in-process against c, as Main would after
+// loading the config.
+func call(c *cli, args ...string) error {
+	cmd, rest, err := lookup(args)
+	if err != nil {
+		return err
+	}
+	p, err := parse(rest, cmd.flags)
+	if err == nil && cmd.check != nil {
+		err = cmd.check(p)
+	}
+	if err != nil {
+		return err
+	}
+	c.cmd = cmd
+	return cmd.run(c, p)
+}
+
+// stub puts an executable name on PATH running script.
+func stub(t *testing.T, name, script string) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func reviewEnv(t *testing.T) (*testrepo.Env, *cli) {
+	e := testrepo.New(t)
+	e.Workspace("w1", "master", "w1.txt", "one\n")
+	e.Tab("w1", "idle")
+	e.Tasks = []td.Task{
+		{ID: "td-1", Status: "in_review", Labels: []string{"bookmark:w1"}},
+		{ID: "td-2", Status: "open"},
+	}
+	return e, &cli{cwd: e.Root, r: e.Runner(), repo: e.Repo()}
+}
+
+func TestDiff(t *testing.T) {
+	_, c := reviewEnv(t)
+	got := filepath.Join(t.TempDir(), "stdin")
+	stub(t, "diffnav", "cat > "+got)
+	stub(t, "fzf", "head -n 1")
+	for _, args := range [][]string{{"diff", "td-1"}, {"diff", "w1"}, {"diff"}} {
+		os.Remove(got)
+		if err := call(c, args...); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		if data, err := os.ReadFile(got); err != nil || !strings.Contains(string(data), "w1.txt") {
+			t.Fatalf("%q: diffnav read %q, %v; want w1's diff", args, data, err)
+		}
+	}
+	if err := call(c, "diff", "td-2"); err == nil || !strings.Contains(err.Error(), "td-2 hasn't started") {
+		t.Fatalf("diff of a task without a bookmark: %v", err)
+	}
+}
+
+func TestSessionGo(t *testing.T) {
+	e, c := reviewEnv(t)
+	e.Tasks[0].Status = "in_progress"
+	stub(t, "fzf", "head -n 1")
+	for _, args := range [][]string{{"session", "go", "td-1"}, {"session", "go", "w1"}, {"session", "go"}} {
+		e.Calls = nil
+		if err := call(c, args...); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		if got := e.Called("herdr", "focus"); len(got) != 1 || !strings.Contains(got[0], "p:ai · proj-w1") {
+			t.Fatalf("%q: herdr calls %q, want w1's agent focused", args, got)
+		}
+	}
+	if err := call(c, "session", "go", "td-2"); err == nil || !strings.Contains(err.Error(), "remit run td-2") {
+		t.Fatalf("go to a task without a bookmark: %v", err)
+	}
+}
+
+func TestApprove(t *testing.T) {
+	e, c := reviewEnv(t)
+	c.cwd = e.WS("w1")
+	if err := call(c, "approve", "-m", "reviewed"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Called("td", "approve"); len(got) != 1 || got[0] != "td approve td-1 --reason reviewed" {
+		t.Fatalf("td calls %q", got)
+	}
+	e.Tasks[0].Status = "in_review"
+	e.Calls = nil
+	c.cwd = e.Root
+	if err := call(c, "approve", "td-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Called("td", "approve"); len(got) != 1 || got[0] != "td approve td-1" {
+		t.Fatalf("td calls %q", got)
+	}
+}
+
+func TestHookClosed(t *testing.T) {
+	e, c := reviewEnv(t)
+	t.Setenv("TD_MONITOR", "")
+	e.Tasks[0].Status = "closed"
+	if err := call(c, "internal", "hook", "closed", "td-1"); err != nil {
+		t.Fatal(err)
+	}
+	reqs, err := e.Store.QueuedLands()
+	if err != nil || len(reqs) != 1 || reqs[0].Name != "w1" {
+		t.Fatalf("queued %+v, %v; want w1", reqs, err)
 	}
 }
