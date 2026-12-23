@@ -29,6 +29,21 @@ import (
 // ErrRunning means another watchd holds the lock.
 var ErrRunning = errors.New("watchd is already running")
 
+// Start is how to start watchd: as its user service, or by hand.
+const Start = "systemctl --user start ai-ws-watchd, or remit watchd"
+
+// Up reports whether a watchd holds its lock.
+func Up(store state.Store) bool { return store.Held("watchd") }
+
+// NotRunning is the warning a command that queues work gives when watchd
+// isn't running to carry the work out: "" while it runs.
+func NotRunning(store state.Store) string {
+	if Up(store) {
+		return ""
+	}
+	return "watchd is not running, so queued work waits until it starts\n  run: " + Start
+}
+
 type Daemon struct {
 	R     run.Runner
 	Store state.Store
@@ -319,6 +334,7 @@ func (d *Daemon) CheckRepoAgents(root string) error {
 			}
 			reason = "agent gone: no agent in tab " + label
 		}
+		reason += ". run: remit run " + task.ID
 		// Told first: once blocked, the task is not checked again.
 		repo.Notify(bookmark, task.ID+" blocked: "+reason, "request")
 		if err := tasks.Block(task.ID, reason); err != nil {

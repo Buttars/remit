@@ -89,6 +89,11 @@ func Main(name string, args []string) int {
 	if err := cmd.run(c, p); err != nil {
 		return c.exit(err)
 	}
+	if cmd.queues {
+		if warn := watchd.NotRunning(state.Default()); warn != "" {
+			fmt.Fprintln(os.Stderr, "remit:", warn)
+		}
+	}
 	logx.Printf("ok")
 	return 0
 }

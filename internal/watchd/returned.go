@@ -167,7 +167,7 @@ func (d *Daemon) returnTask(repo *ws.Repo, tasks td.TD, t td.Task) error {
 		return err
 	}
 	if target == nil {
-		repo.Notify(bookmark, t.ID+" rejected, but repo "+t.Label("repo")+" is not one Remit knows; return it by hand", "request")
+		repo.Notify(bookmark, t.ID+" rejected, but repo "+t.Label("repo")+" is not registered, so its session can't be told. run: remit pickup on, in repo "+t.Label("repo"), "request")
 		return mark()
 	}
 	comments, err := tasks.Comments(t.ID)
@@ -197,15 +197,16 @@ func (d *Daemon) returnTask(repo *ws.Repo, tasks td.TD, t td.Task) error {
 	if target != repo {
 		// The restarted agent's td would read the other repo's database,
 		// where the task is not.
-		repo.Notify(bookmark, t.ID+" rejected, and its agent in repo "+target.Name+" is gone; return it by hand", "request")
+		repo.Notify(bookmark, t.ID+" rejected, and its agent in repo "+target.Name+" is gone. decide: return the review to it by hand", "request")
 		return mark()
 	}
 	if err := d.Store.SaveReturnNote(repo.Root, t.ID, note); err != nil {
 		return err
 	}
+	resume := ". run: remit run " + t.ID
 	// Told first: once blocked, the task is not returned again.
-	repo.Notify(bookmark, t.ID+" rejected, and its agent is gone; restart it with 'remit run "+t.ID+"'", "request")
-	if err := tasks.Block(t.ID, "rejected; "+reason); err != nil {
+	repo.Notify(bookmark, t.ID+" rejected, and its agent is gone"+resume, "request")
+	if err := tasks.Block(t.ID, "rejected; "+reason+resume); err != nil {
 		return fmt.Errorf("blocking: %w", err)
 	}
 	return mark()

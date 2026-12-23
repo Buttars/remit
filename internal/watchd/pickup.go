@@ -156,7 +156,7 @@ func (d *Daemon) PickupRepo(root string) error {
 		if err != nil {
 			// Past the label, a failure is most likely herdr's, and would
 			// strand every further task the same way.
-			repo.Notify(name, "launching an agent for "+t.ID+" failed: "+err.Error(), "request")
+			repo.Notify(name, "launching an agent for "+t.ID+" failed: "+err.Error()+". run: remit run "+t.ID, "request")
 			return errors.Join(append(failed, fmt.Errorf("launching %s: %w", t.ID, err))...)
 		}
 	}

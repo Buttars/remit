@@ -207,6 +207,9 @@ func TestPickupFailedLaunchNotRetried(t *testing.T) {
 	if len(tabs) != 1 {
 		t.Fatalf("tab create = %v", tabs)
 	}
+	if n := e.Called("herdr", "notification"); len(n) != 1 || !strings.Contains(n[0], "run: remit run td-1") {
+		t.Fatalf("notifications = %v, want the restart command", n)
+	}
 }
 
 func TestPickupNotRunWhenHerdrFails(t *testing.T) {

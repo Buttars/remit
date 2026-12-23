@@ -42,6 +42,7 @@ const (
 	KindSplitDeps       = "split-deps"
 	KindCorruptRecord   = "corrupt-record"
 	KindDevShell        = "dev-shell"
+	KindWatchd          = "watchd"
 )
 
 // Finding is one problem. Fix is a command to run when the fix is mechanical,
@@ -105,6 +106,9 @@ func Check(e Env) (Report, error) {
 	out := configFindings(e)
 	if f := accountFinding(login, ghErr); f != nil {
 		out = append(out, *f)
+	}
+	if !watchd.Up(e.Repo.Store) {
+		out = append(out, Finding{KindWatchd, "watchd", "is not running, so approved work doesn't land and queued messages aren't delivered", watchd.Start})
 	}
 	bad, err := e.Repo.Store.Corrupt()
 	if err != nil {

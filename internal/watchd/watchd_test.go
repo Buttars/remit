@@ -9,6 +9,7 @@ import (
 
 	"github.com/Buttars/kybern/internal/gh"
 	"github.com/Buttars/kybern/internal/land"
+	"github.com/Buttars/kybern/internal/state"
 	"github.com/Buttars/kybern/internal/td"
 	"github.com/Buttars/kybern/internal/testrepo"
 	"github.com/Buttars/kybern/internal/watchd"
@@ -184,8 +185,11 @@ func TestBlocksTaskWhoseTabIsGone(t *testing.T) {
 	e, d := pickupRepo(t)
 	d.CheckAgents()
 	got := blocks(e)
-	if len(got) != 1 || !strings.Contains(got[0], "td-1") || !strings.Contains(got[0], "agent gone: tab ai · proj-w1 closed") {
+	if len(got) != 1 || !strings.Contains(got[0], "td-1") || !strings.Contains(got[0], "agent gone: tab ai · proj-w1 closed. run: remit run td-1") {
 		t.Fatalf("blocks = %v", got)
+	}
+	if n := e.Called("herdr", "notification"); len(n) != 1 || !strings.Contains(n[0], "run: remit run td-1") {
+		t.Fatalf("notifications = %v, want the restart command", n)
 	}
 	d.CheckAgents()
 	if len(blocks(e)) != 1 {
@@ -198,7 +202,7 @@ func TestBlocksTaskWhoseAgentIsGone(t *testing.T) {
 	e, d := pickupRepo(t)
 	e.Tab("w1", "")
 	d.CheckAgents()
-	if got := blocks(e); len(got) != 1 || !strings.Contains(got[0], "agent gone: no agent in tab ai · proj-w1") {
+	if got := blocks(e); len(got) != 1 || !strings.Contains(got[0], "agent gone: no agent in tab ai · proj-w1. run: remit run td-1") {
 		t.Fatalf("blocks = %v", got)
 	}
 }
@@ -391,5 +395,21 @@ func TestMergeRemovesWorkspaceAtOnce(t *testing.T) {
 	poll(t, e, d)
 	if _, err := os.Stat(e.WS("w1")); err == nil {
 		t.Fatal("workspace kept after the merge")
+	}
+}
+
+func TestNotRunningNamesHowToStartWatchd(t *testing.T) {
+	t.Parallel()
+	store := state.Store{Root: t.TempDir()}
+	if got := watchd.NotRunning(store); !strings.Contains(got, "run: "+watchd.Start) {
+		t.Fatalf("NotRunning = %q, want how to start watchd", got)
+	}
+	unlock, ok, err := store.TryLock("watchd")
+	if err != nil || !ok {
+		t.Fatalf("TryLock: ok = %v, err = %v", ok, err)
+	}
+	defer unlock()
+	if got := watchd.NotRunning(store); got != "" {
+		t.Fatalf("NotRunning = %q while watchd runs", got)
 	}
 }

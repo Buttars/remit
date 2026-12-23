@@ -10,6 +10,7 @@ import (
 
 	"github.com/Buttars/kybern/internal/td"
 	"github.com/Buttars/kybern/internal/testrepo"
+	"github.com/Buttars/kybern/internal/watchd"
 	"github.com/Buttars/kybern/internal/ws"
 )
 
@@ -150,7 +151,7 @@ func TestClosedWithoutWatchdQueuesAndSaysHowToStartIt(t *testing.T) {
 	if reqs, _ := e.Store.QueuedLands(); len(reqs) != 1 || reqs[0].Name != "w1" {
 		t.Fatalf("queued = %+v, want w1 for watchd to land once it starts", reqs)
 	}
-	if !strings.Contains(stderr, "watchd is not running") || !strings.Contains(stderr, StartWatchd) {
+	if !strings.Contains(stderr, "watchd is not running") || !strings.Contains(stderr, "run: "+watchd.Start) {
 		t.Fatalf("stderr = %q, want it to say watchd is not running and how to start it", stderr)
 	}
 }
