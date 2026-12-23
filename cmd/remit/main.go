@@ -83,10 +83,11 @@ func Main(name string, args []string) int {
 		logx.Printf("run %q in %s (REMIT_TASK=%q TD_TASK=%q TD_MONITOR=%q)", args, cwd, os.Getenv("REMIT_TASK"), os.Getenv("TD_TASK"), os.Getenv("TD_MONITOR"))
 	}
 	// A config that doesn't parse fails the command, except the ones that
-	// run without one: doctor reports it as a finding.
+	// run without one: doctor reports it as a finding, and config shows what
+	// parses.
 	if !cmd.raw {
 		if _, err := c.config(); err != nil {
-			return c.exit(err)
+			return c.exit(fmt.Errorf("%w\nrun: remit doctor", err))
 		}
 	}
 	if err := cmd.run(c, p); err != nil {
@@ -132,6 +133,7 @@ type cli struct {
 	// task overrides REMIT_TASK, for the old grammar, which named it.
 	task string
 	cwd  string
+	conf config.Dir
 	cfg  *config.Config
 	repo *ws.Repo
 	// r runs external commands; tests replace it.
@@ -149,15 +151,18 @@ func (c *cli) dir() (string, error) {
 	return c.cwd, nil
 }
 
-func (c *cli) config() (config.Config, error) {
+// config loads the config once. It is usable when a file doesn't parse,
+// which the error reports.
+func (c *cli) config() (*config.Config, error) {
 	if c.cfg == nil {
-		cfg, err := config.Load()
-		if err != nil {
-			return cfg, err
-		}
-		c.cfg = &cfg
+		cfg, err := config.Load(c.conf)
+		c.cfg = cfg
+		return cfg, err
 	}
-	return *c.cfg, nil
+	if len(c.cfg.Errs) > 0 {
+		return c.cfg, c.cfg.Errs[0]
+	}
+	return c.cfg, nil
 }
 
 func (c *cli) openRepo() (*ws.Repo, error) {
@@ -166,7 +171,7 @@ func (c *cli) openRepo() (*ws.Repo, error) {
 		if err != nil {
 			return nil, err
 		}
-		if c.repo, err = ws.Open(c.runner(), state.Default(), dir); err != nil {
+		if c.repo, err = ws.Open(c.runner(), state.Default(), c.conf, dir); err != nil {
 			return nil, err
 		}
 	}
@@ -238,7 +243,6 @@ func (c *cli) taskOf(work string) (string, error) {
 }
 
 func runCmd(c *cli, p parsed) error {
-	cfg, _ := c.config()
 	tasks, repo, err := c.tasks()
 	if err != nil {
 		return err
@@ -250,7 +254,7 @@ func runCmd(c *cli, p parsed) error {
 	// With watchd running, it delivers the opening prompt once the agent is
 	// up, so the caller (td monitor's W) isn't held for it.
 	l := ws.Launch{Task: id, On: p.get("--on"), Force: p.has("--force"), Focus: !p.has("--no-focus"),
-		HerdrWorkspace: os.Getenv("HERDR_ACTIVE_WORKSPACE_ID"), Harness: ws.DefaultAgent(), Config: cfg, NoWait: repo.Store.Held("watchd")}
+		HerdrWorkspace: os.Getenv("HERDR_ACTIVE_WORKSPACE_ID"), NoWait: repo.Store.Held("watchd")}
 	name, err := repo.Launch(tasks, l)
 	if name != "" {
 		fmt.Println("launched", name)
@@ -270,7 +274,12 @@ func pickupCmd(c *cli, p parsed) error {
 	if err != nil {
 		return err
 	}
-	return repo.SetPickup(p.pos[0] == "on")
+	name, err := repo.SetPickup(p.pos[0] == "on")
+	if err != nil {
+		return err
+	}
+	fmt.Printf("pickup %s for %s (repos.%s in %s)\n", p.pos[0], repo.Root, name, repo.ConfigDir().Path(config.LocalFile))
+	return nil
 }
 
 // lander resolves the repo's GitHub account, which only the commands that
@@ -370,9 +379,7 @@ func doctorCmd(c *cli, p parsed) error {
 	if err != nil {
 		return err
 	}
-	cfg, cfgErr := config.Load()
-	rep, err := doctor.Check(doctor.Env{R: c.runner(), Repo: repo, Tasks: tasks,
-		Cfg: cfg, CfgErr: cfgErr, Harness: ws.DefaultAgent(), Version: version})
+	rep, err := doctor.Check(doctor.Env{R: c.runner(), Repo: repo, Tasks: tasks, Version: version})
 	if err != nil {
 		return err
 	}
@@ -387,7 +394,7 @@ func doctorCmd(c *cli, p parsed) error {
 		return err
 	}
 	logx.Printf("doctor: %d findings", len(rep.Findings))
-	if len(rep.Findings) > 0 {
+	if doctor.Problems(rep.Findings) > 0 {
 		return errQuiet
 	}
 	return nil
@@ -404,7 +411,7 @@ func (c *cli) reviewer() (review.Reviewer, string, error) {
 	}
 	home, _ := os.UserHomeDir()
 	return review.Reviewer{R: c.runner(), Store: store, Projects: filepath.Join(home, "Projects"),
-		TD: td.TD{R: c.runner(), Dir: cwd}}, cwd, nil
+		TD: td.TD{R: c.runner(), Dir: cwd}, Config: c.conf}, cwd, nil
 }
 
 // target is WORK's bookmark, or the one picked among pick's when WORK isn't
@@ -548,8 +555,7 @@ func verdictCmd(c *cli, p parsed) error {
 	case "gap":
 		return repo.Gap(tasks, id, text)
 	case "steered":
-		cfg, _ := c.config()
-		return repo.Steered(tasks, cfg.Known(ws.HarnessName(ws.DefaultAgent())), id)
+		return repo.Steered(tasks, repo.Settings.Known(), id)
 	}
 	return repo.Verdict(tasks, id, kind == "pass", text)
 }
@@ -608,34 +614,15 @@ func replyCmd(c *cli, p parsed) error {
 	return err
 }
 
-// seconds reads env as a positive number of seconds, def when unset.
-func seconds(env string, def time.Duration) (time.Duration, error) {
-	s := os.Getenv(env)
-	if s == "" {
-		return def, nil
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("%s=%q is not a positive number of seconds", env, s)
-	}
-	return time.Duration(n) * time.Second, nil
-}
-
-func watchdCmd(_ *cli, _ parsed) error {
+func watchdCmd(c *cli, _ parsed) error {
 	logx.Printf("watchd starting")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// GitHub is polled less often than local td and herdr state, which is
 	// cheap to read and what pickup and rejections wait on.
-	poll, err := seconds("AI_WS_WATCH_INTERVAL", 120*time.Second)
-	if err != nil {
-		return err
-	}
-	check, err := seconds("AI_WS_CHECK_INTERVAL", 30*time.Second)
-	if err != nil {
-		return err
-	}
-	d := &watchd.Daemon{R: run.Exec{}, Store: state.Default(), Poll: poll, Check: check, Tick: 10 * time.Second}
+	cfg, _ := c.config()
+	s := cfg.Settings("")
+	d := &watchd.Daemon{R: run.Exec{}, Store: state.Default(), Config: c.conf, Poll: s.PollInterval, Check: s.CheckInterval, Tick: 10 * time.Second}
 	if err := d.Run(ctx); errors.Is(err, watchd.ErrRunning) {
 		fmt.Fprintln(os.Stderr, "remit:", err)
 	} else if err != nil {

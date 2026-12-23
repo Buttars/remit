@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Buttars/kybern/internal/config"
 	"github.com/Buttars/kybern/internal/jj"
 	"github.com/Buttars/kybern/internal/pickup"
 	"github.com/Buttars/kybern/internal/state"
@@ -40,10 +39,10 @@ func ValidatePrompt(task, bookmark string) string {
 // and a tab running the validate agent. rejected is the review's key
 // (state.Validation.Rejected). started runs once the session is set up, just
 // before its tab opens.
-func (r *Repo) LaunchValidate(tasks td.TD, cfg config.Config, harness string, t td.Task, rejected string, started func(name string)) (string, error) {
+func (r *Repo) LaunchValidate(tasks td.TD, t td.Task, rejected string, started func(name string)) (string, error) {
 	bookmark := t.Label("bookmark")
 	rec := state.Validation{Task: t.ID, Rejected: rejected}
-	return r.launchValidation(tasks, cfg, harness, rec, bookmark, bookmark+"-validate", ValidatePrompt(t.ID, bookmark), started)
+	return r.launchValidation(tasks, rec, bookmark, bookmark+"-validate", ValidatePrompt(t.ID, bookmark), started)
 }
 
 // EpicValidation is what an epic is validated on: the top bookmark of its
@@ -57,9 +56,9 @@ type EpicValidation struct {
 
 // LaunchEpicValidate starts a validate session on epic, whose tasks are all in
 // review or approved, on the top of their stack.
-func (r *Repo) LaunchEpicValidate(tasks td.TD, cfg config.Config, harness, epic string, v EpicValidation, started func(name string)) (string, error) {
+func (r *Repo) LaunchEpicValidate(tasks td.TD, epic string, v EpicValidation, started func(name string)) (string, error) {
 	rec := state.Validation{Task: epic, Epic: true, Key: v.Key}
-	return r.launchValidation(tasks, cfg, harness, rec, v.Bookmark, v.Bookmark+"-validate-epic", EpicValidatePrompt(epic, v), started)
+	return r.launchValidation(tasks, rec, v.Bookmark, v.Bookmark+"-validate-epic", EpicValidatePrompt(epic, v), started)
 }
 
 // EpicValidatePrompt is an epic validate session's first prompt.
@@ -81,7 +80,7 @@ func EpicValidatePrompt(epic string, v EpicValidation) string {
 
 // launchValidation opens rec's validate session on bookmark, as name or the
 // first free name after it, with prompt as its first prompt.
-func (r *Repo) launchValidation(tasks td.TD, cfg config.Config, harness string, rec state.Validation, bookmark, name, prompt string, started func(name string)) (string, error) {
+func (r *Repo) launchValidation(tasks td.TD, rec state.Validation, bookmark, name, prompt string, started func(name string)) (string, error) {
 	b := jj.Bookmark(bookmark)
 	if ok, err := r.JJ.Has(b); err != nil {
 		return "", err
@@ -139,7 +138,7 @@ func (r *Repo) launchValidation(tasks td.TD, cfg config.Config, harness string, 
 		return name, err
 	}
 	started(name)
-	agent := agentSession(cfg, harness, ValidateAgent, "")
+	agent := agentSession(r.Settings, ValidateAgent, "")
 	return name, r.openAgentTab(r.where(""), name, agent, []string{"TD_TASK=" + rec.Task}, false)
 }
 

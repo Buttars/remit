@@ -60,12 +60,12 @@ func SSHTarget(remote string) (target, port string) {
 	return hostPart, ""
 }
 
-// Login resolves the GitHub account for the repo j runs in: an explicit
-// `ai-ws.github-login`, else the login in jj's noreply user.email, else the
-// account the push remote's SSH key belongs to.
-func (x Resolver) Login(j jj.JJ) (string, error) {
-	if l := j.Config("ai-ws.github-login"); l != "" {
-		return l, nil
+// Login resolves the GitHub account for the repo j runs in: pinned, the
+// repo's adapter.github.login, when set, else the login in jj's noreply
+// user.email, else the account the push remote's SSH key belongs to.
+func (x Resolver) Login(j jj.JJ, pinned string) (string, error) {
+	if pinned != "" {
+		return pinned, nil
 	}
 	if l := NoreplyLogin(j.Config("user.email")); l != "" {
 		return l, nil
@@ -80,7 +80,7 @@ func (x Resolver) Login(j jj.JJ) (string, error) {
 			return l, nil
 		}
 	}
-	return "", fmt.Errorf("can't tell which GitHub account %s uses; set it with `jj config set --repo ai-ws.github-login LOGIN`", j.Dir)
+	return "", fmt.Errorf("can't tell which GitHub account %s uses; set it: remit config set adapter.github.login LOGIN, with --repo NAME for this repo only", j.Dir)
 }
 
 func (x Resolver) sshLogin(remote string) (string, error) {

@@ -190,7 +190,7 @@ func readAgents(repo *ws.Repo) func(label string) string {
 // the account itself can't be.
 func GitHub(repo *ws.Repo) (github *gh.GH, login string, err error) {
 	x := identity.Resolver{R: repo.JJ.R, Store: repo.Store}
-	login, err = x.Login(repo.JJ)
+	login, err = x.Login(repo.JJ, repo.Settings.GithubLogin)
 	if err != nil {
 		return nil, "", err
 	}

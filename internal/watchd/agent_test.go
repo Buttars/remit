@@ -1,8 +1,6 @@
 package watchd_test
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -11,31 +9,14 @@ import (
 	"github.com/Buttars/kybern/internal/testrepo"
 )
 
-// ownConfig gives a test that writes config its own config dir: the
-// package's is shared by every test (TestMain).
-func ownConfig(t *testing.T) { t.Setenv("XDG_CONFIG_HOME", t.TempDir()) }
-
-// withAgents writes an ai-ws config with plan and build agents for claude.
-func withAgents(t *testing.T) {
-	t.Helper()
-	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "ai-ws")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg := `{"agents":{"plan":{"claude":{"args":["--permission-mode","plan"]}},"build":{"claude":{"args":["--permission-mode","default"]}}}}`
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func paneRuns(e *testrepo.Env) []string {
 	return e.Called("herdr", "pane run")
 }
 
 func TestPickupStartsEachTasksAgent(t *testing.T) {
-	ownConfig(t)
+	t.Parallel()
 	e, d := pickupEnv(t)
-	withAgents(t)
+	e.ConfigTOML(testrepo.Agents)
 	e.Tasks = []td.Task{
 		spec("td-1", "Plan it", "open", "P1", "agent:plan"),
 		spec("td-2", "Build it", "open", "P2"),
@@ -48,9 +29,9 @@ func TestPickupStartsEachTasksAgent(t *testing.T) {
 }
 
 func TestPickupRefusesUnknownAgent(t *testing.T) {
-	ownConfig(t)
+	t.Parallel()
 	e, d := pickupEnv(t)
-	withAgents(t)
+	e.ConfigTOML(testrepo.Agents)
 	e.Tasks = []td.Task{spec("td-1", "Review it", "open", "P2", "agent:review")}
 	d.CheckAgents()
 	comments := e.Called("td", "comment td-1")

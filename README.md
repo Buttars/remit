@@ -48,29 +48,24 @@ full home-manager setup: environment, config file and the watchd service.
    export TD_REVIEW_COMMAND="remit diff"
    export TD_GO_COMMAND="remit session go"
    export TD_CLOSE_HOOK="remit internal hook closed"
-   export HERDR_AGENT=opencode   # or claude (the default)
    ```
 
-3. Write `~/.config/ai-ws/config.json`, mapping each agent to how each harness
-   starts it:
+3. Write `~/.config/remit/config.toml`: the harness, and how it starts a session
+   in each agent (`remit help config` lists every setting):
 
-   ```json
-   {
-     "agents": {
-       "plan": {
-         "claude": { "args": ["--permission-mode", "plan"] },
-         "opencode": { "agent": "plan", "args": [] }
-       },
-       "build": {
-         "claude": { "args": ["--permission-mode", "default"] },
-         "opencode": { "agent": "build", "args": [] }
-       },
-       "validate": {
-         "claude": { "args": ["--permission-mode", "default"] },
-         "opencode": { "agent": "build", "args": [] }
-       }
-     }
-   }
+   ```toml
+   [adapters]
+   harness = "opencode"   # or "claude" (the default)
+
+   [adapter.claude.agents]
+   plan = { args = ["--permission-mode", "plan"] }
+   build = { args = ["--permission-mode", "default"] }
+   validate = { args = ["--permission-mode", "default"] }
+
+   [adapter.opencode.agents]
+   plan = { agent = "plan" }
+   build = { agent = "build" }
+   validate = { agent = "build" }
    ```
 
 4. Run watchd as a user service. On systemd:
@@ -82,7 +77,6 @@ full home-manager setup: environment, config file and the watchd service.
 
    [Service]
    ExecStart=%h/go/bin/remit watchd
-   Environment=HERDR_AGENT=opencode
    Environment=PATH=%h/go/bin:/usr/local/bin:/usr/bin:/bin
    Restart=on-failure
 

@@ -142,7 +142,7 @@ func TestRestartedRejectedTaskResumesWithItsReviewNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.CheckAgents()
-	if _, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1", Harness: "claude"}); err != nil {
+	if _, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1"}); err != nil {
 		t.Fatal(err)
 	}
 	if runs := e.Called("herdr", "pane run"); len(runs) != 1 || !strings.HasSuffix(runs[0], " claude --resume abc") {
@@ -232,7 +232,7 @@ func TestRejectionNeedsTdsRejectLog(t *testing.T) {
 func TestRejectedWithoutPickupIsToldButNotRelaunched(t *testing.T) {
 	t.Parallel()
 	e, d := rejectedEnv(t)
-	e.JJ("config", "unset", "--repo", "ai-ws.pickup")
+	e.Unset("pickup")
 	e.Workspace("fix", "master", "f.txt", "f\n")
 	e.Tab("fix", "idle")
 	d.CheckAgents()
@@ -241,7 +241,7 @@ func TestRejectedWithoutPickupIsToldButNotRelaunched(t *testing.T) {
 	}
 
 	e2, d2 := rejectedEnv(t)
-	e2.JJ("config", "unset", "--repo", "ai-ws.pickup")
+	e2.Unset("pickup")
 	d2.CheckAgents()
 	if got := e2.Called("herdr", "tab create"); len(got) != 0 {
 		t.Fatalf("relaunched without pickup: %v", got)

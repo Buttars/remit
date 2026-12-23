@@ -29,7 +29,7 @@ func validateEnv(t *testing.T) (*testrepo.Env, *watchd.Daemon) {
 	task := spec("td-1", "Fix", "in_review", "P2", "bookmark:fix", ws.ValidateLabel)
 	task.Logs = []td.Log{{Message: "Submitted for review", Timestamp: "2026-12-05T10:00:00-07:00"}}
 	e.Tasks = []td.Task{task}
-	return e, &watchd.Daemon{R: e.Runner(), Store: e.Store}
+	return e, &watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}
 }
 
 func labels(e *testrepo.Env, id string) []string {
@@ -186,7 +186,7 @@ func TestValidateStopsWhenTaskLeavesReview(t *testing.T) {
 func TestValidateWaitsForASlot(t *testing.T) {
 	t.Parallel()
 	e, d := validateEnv(t)
-	e.JJ("config", "set", "--repo", "ai-ws.max-agents", "1")
+	e.Set("max-sessions", "1")
 	e.Tasks = append(e.Tasks, spec("td-2", "Other", "in_progress", "P2", "bookmark:other"))
 	e.Tab("other", "working")
 	d.CheckAgents()

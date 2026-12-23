@@ -12,12 +12,12 @@
 }:
 
 # remit: jj workspaces per agent, td task review, landing and PR follow-up.
-# Stdlib-only Go, so there is no vendorHash to maintain.
+# Update vendorHash when go.mod's requirements change.
 buildGoModule {
   pname = "remit";
   version = "0.1.0";
   src = ./.;
-  vendorHash = null;
+  vendorHash = "sha256-pbA/AlBz3cQYRTMnQ/qBPcinYOKokrBLNhkbRTq54gE=";
 
   nativeBuildInputs = [ makeWrapper ];
   # The landing tests drive real jj and git against a local bare remote.

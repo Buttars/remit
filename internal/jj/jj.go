@@ -3,6 +3,7 @@ package jj
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/Buttars/kybern/internal/run"
@@ -271,15 +272,23 @@ func (j JJ) Config(key string) string {
 	return strings.TrimSpace(out)
 }
 
-// SetRepoConfig sets key in the repo's own config, or unsets it when value is "".
-func (j JJ) SetRepoConfig(key, value string) error {
-	if value == "" {
-		if j.Config(key) == "" {
-			return nil
-		}
-		return j.show("config", "unset", "--repo", key)
+func (j JJ) ConfigList(scope, prefix string) (map[string]string, error) {
+	out, err := j.out("config", "list", scope, "-T", `name ++ "\t" ++ value ++ "\n"`, prefix)
+	if err != nil {
+		return nil, err
 	}
-	return j.show("config", "set", "--repo", key, value)
+	keys := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		name, value, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		if s, err := strconv.Unquote(value); err == nil && strings.HasPrefix(value, `"`) {
+			value = s
+		}
+		keys[name] = value
+	}
+	return keys, nil
 }
 
 func (j JJ) BookmarkCreate(name, rev string) error {

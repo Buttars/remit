@@ -72,7 +72,7 @@ func TestPRKeepsAgentAndIsIdempotent(t *testing.T) {
 
 func TestPushRemovesWorkspaceOnce(t *testing.T) {
 	e := testrepo.New(t)
-	e.JJ("config", "set", "--repo", "ai-ws.land", "push")
+	e.Set("land", "push")
 	e.Workspace("w1", "master", "w1.txt", "one\n")
 	e.Tab("w1", "idle")
 	l := lander(e)
@@ -100,7 +100,7 @@ func TestPushRemovesWorkspaceOnce(t *testing.T) {
 
 func TestPushFromInsideWorkspace(t *testing.T) {
 	e := testrepo.New(t)
-	e.JJ("config", "set", "--repo", "ai-ws.land", "push")
+	e.Set("land", "push")
 	e.Workspace("w1", "master", "w1.txt", "one\n")
 	t.Chdir(e.WS("w1"))
 
@@ -351,7 +351,7 @@ func TestStaleStackedKeepsUnsnapshottedFiles(t *testing.T) {
 
 func TestCommitsPastTheBookmarkLandWithIt(t *testing.T) {
 	e := testrepo.New(t)
-	e.JJ("config", "set", "--repo", "ai-ws.land", "push")
+	e.Set("land", "push")
 	e.Workspace("w1", "master", "w1.txt", "one\n")
 	// The agent's second commit: jj new without moving the bookmark.
 	e.Commit("w1", "more.txt", "two\n")
@@ -445,7 +445,9 @@ func TestStackedOpensPRAgainstTrunkAfterParentMerged(t *testing.T) {
 
 func TestStackedPushesToTrunkAfterParentMerged(t *testing.T) {
 	e, l := mergedParentStack(t)
-	e.JJ("config", "set", "--repo", "ai-ws.land", "push")
+	e.Set("land", "push")
+	// As watchd's next poll opens the repo, with the setting read again.
+	l.Repo = e.Repo()
 	a1 := e.RemoteHead("a1")
 	if err := l.Merged("a1"); err != nil {
 		t.Fatal(err)
@@ -463,7 +465,7 @@ func TestStackedPushesToTrunkAfterParentMerged(t *testing.T) {
 func pushedThenTrunkMoves(t *testing.T) *testrepo.Env {
 	t.Helper()
 	e := testrepo.New(t)
-	e.JJ("config", "set", "--repo", "ai-ws.land", "push")
+	e.Set("land", "push")
 	e.Workspace("w1", "master", "w1.txt", "one\n")
 	e.JJ("bookmark", "track", "w1", "--remote", "origin")
 	e.JJ("git", "push", "--remote", "origin", "-b", "w1")

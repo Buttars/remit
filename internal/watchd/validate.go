@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Buttars/kybern/internal/config"
 	"github.com/Buttars/kybern/internal/pickup"
 	"github.com/Buttars/kybern/internal/state"
 	"github.com/Buttars/kybern/internal/td"
@@ -33,7 +32,7 @@ func reviewKey(t td.Task) string {
 // validations that are over, restarts those whose session is gone, and starts
 // a validate session on each such task that enters review, as slots allow.
 func (d *Daemon) Validate(root string) error {
-	repo, err := ws.Open(d.R, d.Store, root)
+	repo, err := ws.Open(d.R, d.Store, d.Config, root)
 	if err != nil {
 		return err
 	}
@@ -61,8 +60,7 @@ func (d *Daemon) Validate(root string) error {
 	if open, err = tasks.Open(); err != nil {
 		return err
 	}
-	slots := maxAgents(repo) - Running(open)
-	var cfg *config.Config
+	slots := repo.Settings.MaxSessions - Running(open)
 	for _, t := range open {
 		if slots <= 0 {
 			break
@@ -83,15 +81,8 @@ func (d *Daemon) Validate(root string) error {
 		if rec != nil && rec.Rejected == key && rec.Verdict != "" {
 			continue
 		}
-		if cfg == nil {
-			c, err := config.Load()
-			if err != nil {
-				return err
-			}
-			cfg = &c
-		}
 		started := func(name string) { repo.Notify(t.Label("bookmark"), "validating "+t.ID+" in "+name, "done") }
-		name, err := repo.LaunchValidate(tasks, *cfg, ws.DefaultAgent(), full, key, started)
+		name, err := repo.LaunchValidate(tasks, full, key, started)
 		if err != nil && name == "" {
 			failed = append(failed, fmt.Errorf("validating %s: %w", t.ID, err))
 			continue
@@ -177,7 +168,7 @@ const GapReport = "Gap report: "
 // its tasks change state: fix tasks are added, or a rejected task is back in
 // review.
 func (d *Daemon) ValidateEpics(root string) error {
-	repo, err := ws.Open(d.R, d.Store, root)
+	repo, err := ws.Open(d.R, d.Store, d.Config, root)
 	if err != nil {
 		return err
 	}
@@ -205,7 +196,7 @@ func (d *Daemon) ValidateEpics(root string) error {
 	if all, err = tasks.All(); err != nil {
 		return err
 	}
-	slots := maxAgents(repo) - Running(all)
+	slots := repo.Settings.MaxSessions - Running(all)
 	byID := make(map[string]td.Task, len(all))
 	children := map[string][]string{}
 	for _, t := range all {
@@ -214,8 +205,6 @@ func (d *Daemon) ValidateEpics(root string) error {
 			children[t.ParentID] = append(children[t.ParentID], t.ID)
 		}
 	}
-	var cfg *config.Config
-	harness := ws.DefaultAgent()
 	for _, epic := range all {
 		if slots <= 0 {
 			break
@@ -225,14 +214,7 @@ func (d *Daemon) ValidateEpics(root string) error {
 			!allInReview(children[epic.ID], byID) {
 			continue
 		}
-		if cfg == nil {
-			c, err := config.Load()
-			if err != nil {
-				return err
-			}
-			cfg = &c
-		}
-		if len(pickup.EpicMissing(epic, cfg.Known(ws.HarnessName(harness)))) > 0 {
+		if len(pickup.EpicMissing(epic, repo.Settings.Known())) > 0 {
 			continue
 		}
 		v, skip, err := d.epicValidation(repo, tasks, epic.ID, children[epic.ID], byID)
@@ -252,7 +234,7 @@ func (d *Daemon) ValidateEpics(root string) error {
 			continue
 		}
 		started := func(name string) { repo.Notify(name, "validating epic "+epic.ID+" on "+v.Bookmark, "done") }
-		name, err := repo.LaunchEpicValidate(tasks, *cfg, harness, epic.ID, v, started)
+		name, err := repo.LaunchEpicValidate(tasks, epic.ID, v, started)
 		if err != nil && name == "" {
 			failed = append(failed, fmt.Errorf("validating epic %s: %w", epic.ID, err))
 			continue

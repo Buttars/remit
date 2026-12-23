@@ -4,42 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Buttars/kybern/internal/config"
 	"github.com/Buttars/kybern/internal/jj"
 	"github.com/Buttars/kybern/internal/pickup"
 	"github.com/Buttars/kybern/internal/state"
 	"github.com/Buttars/kybern/internal/td"
 	"github.com/Buttars/kybern/internal/ws"
 )
-
-// DefaultMaxAgents is the per-repo agent limit when ai-ws.max-agents is unset.
-const DefaultMaxAgents = 2
-
-// MaxAgents reads ai-ws.max-agents, DefaultMaxAgents when unset. An invalid
-// value is an error alongside DefaultMaxAgents.
-func MaxAgents(repo *ws.Repo) (int, error) {
-	s := repo.JJ.Config("ai-ws.max-agents")
-	if s == "" {
-		return DefaultMaxAgents, nil
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n <= 0 {
-		return DefaultMaxAgents, fmt.Errorf("ai-ws.max-agents=%q is not a positive number", s)
-	}
-	return n, nil
-}
-
-func maxAgents(repo *ws.Repo) int {
-	n, err := MaxAgents(repo)
-	if err != nil {
-		warnf("%s: %v; using %d", repo.Root, err, DefaultMaxAgents)
-	}
-	return n
-}
 
 // Running counts the sessions taking a slot: one per bookmark of open or
 // in-progress tasks, and one per validating task or epic. An open task with a
@@ -63,7 +36,7 @@ func Running(tasks []td.Task) int {
 // ResumeLaunches finishes root's agent launches that stopped part way,
 // whether pickup or `remit run` started them.
 func (d *Daemon) ResumeLaunches(root string) error {
-	repo, err := ws.Open(d.R, d.Store, root)
+	repo, err := ws.Open(d.R, d.Store, d.Config, root)
 	if err != nil {
 		return err
 	}
@@ -80,14 +53,14 @@ func startedOn(task, on string) string {
 }
 
 // PickupRepo starts agents on root's tasks that can be picked up, until the
-// repo runs ai-ws.max-agents of them. It does nothing unless the repo has
-// opted in with ai-ws.pickup.
+// repo runs max-sessions of them. It does nothing unless pickup is on for
+// the repo.
 func (d *Daemon) PickupRepo(root string) error {
-	repo, err := ws.Open(d.R, d.Store, root)
+	repo, err := ws.Open(d.R, d.Store, d.Config, root)
 	if err != nil {
 		return err
 	}
-	if repo.JJ.Config("ai-ws.pickup") != "true" {
+	if !repo.Settings.Pickup {
 		return nil
 	}
 	tasks := td.TD{R: d.R, Dir: repo.Root}
@@ -95,12 +68,7 @@ func (d *Daemon) PickupRepo(root string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	harness := ws.DefaultAgent()
-	known := cfg.Known(ws.HarnessName(harness))
+	known := repo.Settings.Known()
 	if actions := pickup.NeedsInfoActions(all, known); len(actions) > 0 {
 		if err := pickup.Apply(tasks, actions); err != nil {
 			return err
@@ -109,7 +77,7 @@ func (d *Daemon) PickupRepo(root string) error {
 			return err
 		}
 	}
-	slots := maxAgents(repo) - Running(all)
+	slots := repo.Settings.MaxSessions - Running(all)
 	if slots <= 0 {
 		return nil
 	}
@@ -145,7 +113,7 @@ func (d *Daemon) PickupRepo(root string) error {
 		// Eligible has just applied the checks Force skips, so repeating them
 		// would only cost another td list and td dep per launch.
 		started := func(name string) { repo.Notify(name, startedOn(t.ID, on), "done") }
-		name, err := repo.Launch(tasks, ws.Launch{Task: t.ID, On: on, Harness: harness, Config: cfg, NoWait: true, Force: true, Started: started})
+		name, err := repo.Launch(tasks, ws.Launch{Task: t.ID, On: on, NoWait: true, Force: true, Started: started})
 		if err != nil && name == "" {
 			// Nothing was labelled, so the task stays eligible; going on to
 			// the next keeps one bad task from starving the rest.

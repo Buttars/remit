@@ -16,12 +16,12 @@ import (
 func pickupEnv(t *testing.T) (*testrepo.Env, *watchd.Daemon) {
 	t.Helper()
 	e := testrepo.New(t)
-	e.JJ("config", "set", "--repo", "ai-ws.pickup", "true")
+	e.Set("pickup", "true")
 	if err := e.Store.SaveRepo(e.Repo().Root); err != nil {
 		t.Fatal(err)
 	}
 	e.Deps = map[string][]string{}
-	return e, &watchd.Daemon{R: e.Runner(), Store: e.Store}
+	return e, &watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}
 }
 
 func spec(id, title, status, priority string, labels ...string) td.Task {
@@ -64,7 +64,7 @@ func TestPickupStartsUpToMaxAgentsByPriority(t *testing.T) {
 func TestPickupOpensTabsInHerdrWorkspace(t *testing.T) {
 	t.Parallel()
 	e, d := pickupEnv(t)
-	e.JJ("config", "set", "--repo", "ai-ws.herdr-workspace", "agents")
+	e.Set("adapter.herdr.workspace", "agents")
 	e.HerdrWorkspaces = map[string]string{"agents": "w9"}
 	e.Tasks = []td.Task{spec("td-1", "One", "open", "P2")}
 	d.CheckAgents()
@@ -76,7 +76,7 @@ func TestPickupOpensTabsInHerdrWorkspace(t *testing.T) {
 func TestPickupMaxAgentsConfig(t *testing.T) {
 	t.Parallel()
 	e, d := pickupEnv(t)
-	e.JJ("config", "set", "--repo", "ai-ws.max-agents", "1")
+	e.Set("max-sessions", "1")
 	e.Tasks = []td.Task{spec("td-1", "One", "open", "P2"), spec("td-2", "Two", "open", "P2")}
 	d.CheckAgents()
 	if got := launched(e); len(got) != 1 {
@@ -229,7 +229,7 @@ func TestPickupNotRunWhenHerdrFails(t *testing.T) {
 func TestPickupOpenTaskWithoutAgentFreesSlotAfterGrace(t *testing.T) {
 	t.Parallel()
 	e, d := pickupEnv(t)
-	e.JJ("config", "set", "--repo", "ai-ws.max-agents", "1")
+	e.Set("max-sessions", "1")
 	stranded := spec("td-1", "Stranded", "open", "P2", "bookmark:stranded")
 	stranded.UpdatedAt = time.Now().Format(time.RFC3339Nano)
 	e.Tasks = []td.Task{stranded, spec("td-2", "Next", "open", "P2")}

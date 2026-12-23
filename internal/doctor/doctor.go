@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -29,10 +30,8 @@ const (
 	KindNotLanded       = "not-landed"
 	KindStale           = "stale"
 	KindNoWorkspace     = "no-workspace"
-	KindConfig          = "config"
-	KindHarness         = "harness"
 	KindHarnessSettings = "harness-settings"
-	KindMaxAgents       = "max-agents"
+	KindOldConfig       = "old-config"
 	KindUnspecified     = "unspecified"
 	KindAgent           = "agent"
 	KindUnknownRepo     = "unknown-repo"
@@ -52,18 +51,24 @@ type Finding struct {
 	Subject string `json:"subject"`
 	Message string `json:"message"`
 	Fix     string `json:"fix"`
+	Info    bool   `json:"info,omitempty"`
 }
 
-// Env is what a check reads. CfgErr is config.Load's error; Cfg is ignored
-// when it is set. Harness is the harness command new sessions run.
 type Env struct {
 	R       run.Runner
 	Repo    *ws.Repo
 	Tasks   td.TD
-	Cfg     config.Config
-	CfgErr  error
-	Harness string
 	Version string
+}
+
+func Problems(fs []Finding) int {
+	n := 0
+	for _, f := range fs {
+		if !f.Info {
+			n++
+		}
+	}
+	return n
 }
 
 // Context is what doctor resolved before checking: the repo, the adapter
@@ -93,10 +98,11 @@ type Report struct {
 // then state, then workspaces by name, then tasks by ID.
 func Check(e Env) (Report, error) {
 	github, login, ghErr := status.GitHub(e.Repo)
+	s := e.Repo.Settings
 	rep := Report{Context: Context{
 		Repo: e.Repo.Name,
-		Adapters: Adapters{Tasks: "td", Multiplexer: "herdr", Forge: "github", Harness: ws.HarnessName(e.Harness),
-			Environment: []string{"direnv", "devenv"}},
+		Adapters: Adapters{Tasks: "td", Multiplexer: "herdr", Forge: "github", Harness: s.Harness,
+			Environment: s.Environment},
 		Account: login,
 		Version: e.Version,
 	}, Findings: []Finding{}}
@@ -108,15 +114,15 @@ func Check(e Env) (Report, error) {
 		out = append(out, *f)
 	}
 	if !watchd.Up(e.Repo.Store) {
-		out = append(out, Finding{KindWatchd, "watchd", "is not running, so approved work doesn't land and queued messages aren't delivered", watchd.Start})
+		out = append(out, Finding{Kind: KindWatchd, Subject: "watchd", Message: "is not running, so approved work doesn't land and queued messages aren't delivered", Fix: watchd.Start})
 	}
 	bad, err := e.Repo.Store.Corrupt()
 	if err != nil {
 		return rep, err
 	}
 	for _, p := range bad {
-		out = append(out, Finding{KindCorruptRecord, p, "does not parse, so ai-ws skips it and whatever it records is not acted on",
-			"repair it, or delete it to drop what it records: rm " + p})
+		out = append(out, Finding{Kind: KindCorruptRecord, Subject: p, Message: "does not parse, so ai-ws skips it and whatever it records is not acted on",
+			Fix: "repair it, or delete it to drop what it records: rm " + p})
 	}
 	shells, err := devShellFindings(e)
 	if err != nil {
@@ -138,13 +144,13 @@ func accountFinding(login string, err error) *Finding {
 	case err == nil:
 		return nil
 	case login == "":
-		return &Finding{KindForgeAccount, "forge account",
-			"can't tell which GitHub account this repo is handled as, so Remit can't read, open or follow its PRs",
-			"jj config set --repo ai-ws.github-login LOGIN"}
+		return &Finding{Kind: KindForgeAccount, Subject: "forge account",
+			Message: "can't tell which GitHub account this repo is handled as, so Remit can't read, open or follow its PRs",
+			Fix:     "remit config set adapter.github.login LOGIN, with --repo NAME for this repo only"}
 	}
-	return &Finding{KindForgeAccount, "forge account " + login,
-		"gh has no token for " + login + ", so Remit can't read, open or follow this repo's PRs",
-		"gh auth login, as " + login}
+	return &Finding{Kind: KindForgeAccount, Subject: "forge account " + login,
+		Message: "gh has no token for " + login + ", so Remit can't read, open or follow this repo's PRs",
+		Fix:     "gh auth login, as " + login}
 }
 
 // workspaceFindings judges each Remit workspace by its row in remit status.
@@ -162,7 +168,9 @@ func workspaceFindings(e Env, github *gh.GH) ([]Finding, error) {
 			continue
 		}
 		name := r.Bookmark
-		add := func(kind, msg, fix string) { out = append(out, Finding{kind, name, msg, fix}) }
+		add := func(kind, msg, fix string) {
+			out = append(out, Finding{Kind: kind, Subject: name, Message: msg, Fix: fix})
+		}
 		merged := w.PR != nil && w.PR.State == "MERGED"
 		if w.PR != nil && w.PR.State == "OPEN" && !r.HasAgent() && r.Agent != status.Unknown {
 			n := fmt.Sprint(w.PR.Number)
@@ -213,43 +221,138 @@ func devShellFindings(e Env) ([]Finding, error) {
 			continue
 		}
 		files := strings.Join(held.Files, ", ")
-		out = append(out, Finding{KindDevShell, name,
-			files + " differ from trunk(), so Remit didn't allow its dev shell; the session works without it",
-			"your decision: read " + files + " in " + e.Repo.Dir(name) + ", then allow it: " + strings.Join(held.Allow, "; ")})
+		out = append(out, Finding{Kind: KindDevShell, Subject: name,
+			Message: files + " differ from trunk(), so Remit didn't allow its dev shell; the session works without it",
+			Fix:     "your decision: read " + files + " in " + e.Repo.Dir(name) + ", then allow it: " + strings.Join(held.Allow, "; ")})
 	}
 	return out, nil
 }
 
 func configFindings(e Env) []Finding {
 	var out []Finding
-	h := ws.HarnessName(e.Harness)
-	known := strings.Join(ws.Harnesses, ", ")
-	if !slices.Contains(ws.Harnesses, h) {
-		out = append(out, Finding{KindHarness, "$HERDR_AGENT", fmt.Sprintf("harness %q is not one Remit knows (%s)", h, known),
-			"set HERDR_AGENT to one of " + known})
+	cfg := e.Repo.Config
+	for _, p := range cfg.Check() {
+		out = append(out, Finding{Kind: p.Kind, Subject: p.Subject, Message: p.Message, Fix: p.Fix, Info: p.Info})
 	}
-	if n, err := watchd.MaxAgents(e.Repo); err != nil {
-		out = append(out, Finding{KindMaxAgents, "ai-ws.max-agents", fmt.Sprintf("%v; watchd uses %d", err, n),
-			fmt.Sprintf("jj config set --repo ai-ws.max-agents %d", watchd.DefaultMaxAgents)})
+	h := e.Repo.Settings.Harness
+	by := cfg.AgentHarnesses()
+	for _, name := range slices.Sorted(maps.Keys(by)) {
+		if !slices.Contains(by[name], h) {
+			out = append(out, Finding{Kind: KindHarnessSettings, Subject: "agent " + name,
+				Message: "has settings for " + strings.Join(by[name], ", ") + " but not " + h + ", so tasks labelled agent:" + name + " are refused under it",
+				Fix:     "add adapter." + h + ".agents." + name + " to " + cfg.Dir.Path(config.ConfigFile) + ", or run its tasks under a harness it has settings for"})
+		}
 	}
-	if e.CfgErr != nil {
-		return append(out, Finding{KindConfig, config.Path(), e.CfgErr.Error(),
-			"correct the Nix options that write it (ai.ws.agents) and switch"})
+	old, err := oldConfigFindings(e)
+	if err != nil {
+		out = append(out, Finding{Kind: KindOldConfig, Subject: "ai-ws.* jj keys", Message: "can't be read: " + err.Error(),
+			Fix: "check them by hand: jj config list ai-ws"})
 	}
-	for _, name := range slices.Sorted(maps.Keys(e.Cfg.Agents)) {
-		by := e.Cfg.Agents[name]
-		for _, k := range slices.Sorted(maps.Keys(by)) {
-			if !slices.Contains(ws.Harnesses, k) {
-				out = append(out, Finding{KindHarness, "agent " + name, fmt.Sprintf("has settings for harness %q, which is not one Remit knows (%s)", k, known),
-					"remove or rename ai.ws.agents." + name + "." + k})
+	return append(out, old...)
+}
+
+var oldKeys = map[string]string{
+	"ai-ws.land":            "land",
+	"ai-ws.pickup":          "pickup",
+	"ai-ws.max-agents":      "max-sessions",
+	"ai-ws.herdr-workspace": "adapter.herdr.workspace",
+	"ai-ws.github-login":    "adapter.github.login",
+}
+
+var tdHooks = map[string]string{
+	"TD_SEND_COMMAND":   "remit run --no-focus",
+	"TD_REVIEW_COMMAND": "remit diff",
+	"TD_GO_COMMAND":     "remit session go",
+	"TD_CLOSE_HOOK":     "remit internal hook closed",
+}
+
+func oldConfigFindings(e Env) ([]Finding, error) {
+	var out []Finding
+	unused := "no longer configures anything"
+	repoFlag, register := "", ""
+	for _, scope := range []string{"--user", "--repo"} {
+		keys, err := e.Repo.JJ.ConfigList(scope, "ai-ws")
+		if err != nil {
+			return out, err
+		}
+		if scope == "--repo" {
+			name := e.Repo.ConfigName
+			if name == "" {
+				name = e.Repo.Name
+				register = "remit config set path " + e.Repo.Root + " --repo " + name + "; "
 			}
+			repoFlag = " --repo " + name
 		}
-		if _, ok := by[h]; !ok && slices.Contains(ws.Harnesses, h) {
-			out = append(out, Finding{KindHarnessSettings, "agent " + name, "has no settings for " + h + ", so tasks labelled agent:" + name + " are refused under it",
-				"add ai.ws.agents." + name + "." + h + ", or run its tasks under a harness it has settings for"})
+		for _, k := range slices.Sorted(maps.Keys(keys)) {
+			unset := "jj config unset " + scope + " " + k
+			key, ok := oldKeys[k]
+			if !ok {
+				out = append(out, Finding{Kind: KindOldConfig, Subject: k + " (jj " + strings.TrimPrefix(scope, "--") + ")", Message: unused, Fix: unset})
+				continue
+			}
+			value := keys[k]
+			set := "remit config set " + key + " " + quoteArg(value)
+			switch {
+			case scope == "--repo" && key == "pickup" && value == "true":
+				set = "remit pickup on"
+			case scope == "--repo" && key == "pickup":
+				set = "remit pickup off"
+			case scope == "--repo":
+				set = register + set + repoFlag
+			}
+			out = append(out, Finding{Kind: KindOldConfig, Subject: k + " (jj " + strings.TrimPrefix(scope, "--") + ")",
+				Message: unused + "; its setting is " + key,
+				Fix:     set + "; then " + unset})
 		}
 	}
-	return out
+	if old := oldConfigJSON(); old != "" {
+		if _, err := os.Stat(old); err == nil {
+			out = append(out, Finding{Kind: KindOldConfig, Subject: old, Message: unused + "; its agents are adapter.HARNESS.agents.AGENT settings",
+				Fix: "write them into " + e.Repo.Config.Dir.Path(config.ConfigFile) + " (remit help config), then delete it, and nix-config's ai.ws.agents that writes it"})
+		}
+	}
+	if v := os.Getenv("HERDR_AGENT"); v != "" {
+		out = append(out, Finding{Kind: KindOldConfig, Subject: "$HERDR_AGENT", Message: unused + "; the harness is adapters.harness",
+			Fix: "remit config set adapters.harness " + quoteArg(filepath.Base(strings.Fields(v + " x")[0])) + "; then remove HERDR_AGENT from your environment"})
+	}
+	for env, key := range map[string]string{"AI_WS_CHECK_INTERVAL": "watchd.check-interval", "AI_WS_WATCH_INTERVAL": "watchd.poll-interval"} {
+		if v := os.Getenv(env); v != "" {
+			out = append(out, Finding{Kind: KindOldConfig, Subject: "$" + env, Message: unused + "; its setting is " + key,
+				Fix: "remit config set " + key + " " + quoteArg(v+"s") + "; then remove " + env + " from watchd's environment"})
+		}
+	}
+	for _, env := range slices.Sorted(maps.Keys(tdHooks)) {
+		f := strings.Fields(os.Getenv(env))
+		if len(f) == 0 {
+			continue
+		}
+		if bin := filepath.Base(f[0]); bin == "ai-ws" || bin == "td-review" {
+			out = append(out, Finding{Kind: KindOldConfig, Subject: "$" + env, Message: "runs " + bin + ", which remit replaces",
+				Fix: "set " + env + "=\"" + tdHooks[env] + "\""})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Finding) int { return strings.Compare(a.Subject, b.Subject) })
+	return out, nil
+}
+
+// oldConfigJSON is where home-manager wrote the agents before config.toml.
+func oldConfigJSON() string {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		base = filepath.Join(home, ".config")
+	}
+	return filepath.Join(base, "ai-ws", "config.json")
+}
+
+func quoteArg(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_=./:,@") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func taskFindings(e Env) ([]Finding, error) {
@@ -259,13 +362,15 @@ func taskFindings(e Env) ([]Finding, error) {
 	}
 	slices.SortFunc(all, func(a, b td.Task) int { return strings.Compare(a.ID, b.ID) })
 	byID := pickup.ByID(all)
-	known := e.Cfg.Known(ws.HarnessName(e.Harness))
+	known := e.Repo.Settings.Known()
 	var out []Finding
 	for _, t := range all {
 		if t.Status == "closed" {
 			continue
 		}
-		add := func(kind, msg, fix string) { out = append(out, Finding{kind, t.ID, msg, fix}) }
+		add := func(kind, msg, fix string) {
+			out = append(out, Finding{Kind: kind, Subject: t.ID, Message: msg, Fix: fix})
+		}
 		agent := pickup.AgentMissing(t, known)
 		notAgent := func(s string) bool { return s == agent }
 		switch {
@@ -280,7 +385,7 @@ func taskFindings(e Env) ([]Finding, error) {
 					"write them: td update "+t.ID+" --description … --acceptance …")
 			}
 		}
-		if agent != "" && e.CfgErr == nil {
+		if agent != "" && len(e.Repo.Config.Errs) == 0 {
 			name, labels := pickup.Agent(t)
 			fix := "label it with the agent it should run in: td update " + t.ID + " --remove-label agent:" + name + " --add-label agent:…"
 			if len(labels) > 1 {
@@ -330,8 +435,8 @@ func bookmarkFinding(e Env, t td.Task, b string) (*Finding, error) {
 	}
 	if target == nil {
 		r := t.Label("repo")
-		return &Finding{KindUnknownRepo, t.ID, "repo:" + r + " names a repo Remit has not registered, so watchd can't reach its bookmark " + b,
-			"run remit pickup on in " + r + " to register it, or correct the label: td update " + t.ID + " --remove-label repo:" + r}, nil
+		return &Finding{Kind: KindUnknownRepo, Subject: t.ID, Message: "repo:" + r + " names a repo Remit has not registered, so watchd can't reach its bookmark " + b,
+			Fix: "run remit pickup on in " + r + " to register it, or correct the label: td update " + t.ID + " --remove-label repo:" + r}, nil
 	}
 	exists, err := target.JJ.Has(jj.Bookmark(b))
 	if err != nil {
@@ -343,11 +448,11 @@ func bookmarkFinding(e Env, t td.Task, b string) (*Finding, error) {
 	}
 	if !exists {
 		if t.Status == "in_review" {
-			return &Finding{KindBookmarkGone, t.ID, "is in review but its bookmark " + b + in + " is gone",
-				"recover the bookmark (jj op log), or reject it to redo the work: td reject " + t.ID}, nil
+			return &Finding{Kind: KindBookmarkGone, Subject: t.ID, Message: "is in review but its bookmark " + b + in + " is gone",
+				Fix: "recover the bookmark (jj op log), or reject it to redo the work: td reject " + t.ID}, nil
 		}
-		return &Finding{KindBookmarkGone, t.ID, "its bookmark " + b + in + " is gone, so its agent can't be restarted",
-			"td update " + t.ID + " --remove-label bookmark:" + b}, nil
+		return &Finding{Kind: KindBookmarkGone, Subject: t.ID, Message: "its bookmark " + b + in + " is gone, so its agent can't be restarted",
+			Fix: "td update " + t.ID + " --remove-label bookmark:" + b}, nil
 	}
 	if t.Status == "open" && watchd.Launching(t) {
 		return nil, nil
@@ -360,10 +465,10 @@ func bookmarkFinding(e Env, t td.Task, b string) (*Finding, error) {
 	if info, err := os.Stat(target.Dir(b)); err != nil || !info.IsDir() {
 		switch {
 		case working:
-			return &Finding{KindNoWorkspace, t.ID, "is " + t.Status + " on bookmark " + b + in + ", which has no workspace, so no session can work it", fix}, nil
+			return &Finding{Kind: KindNoWorkspace, Subject: t.ID, Message: "is " + t.Status + " on bookmark " + b + in + ", which has no workspace, so no session can work it", Fix: fix}, nil
 		case t.Status == "in_review":
-			return &Finding{KindNoWorkspace, t.ID, "is in review on bookmark " + b + in + ", which has no workspace, so a rejection would reach no session",
-				"your decision: approve it to land the bookmark, or reject it and restart it: td reject " + t.ID + ", then " + fix}, nil
+			return &Finding{Kind: KindNoWorkspace, Subject: t.ID, Message: "is in review on bookmark " + b + in + ", which has no workspace, so a rejection would reach no session",
+				Fix: "your decision: approve it to land the bookmark, or reject it and restart it: td reject " + t.ID + ", then " + fix}, nil
 		}
 		return nil, nil
 	}
@@ -374,7 +479,7 @@ func bookmarkFinding(e Env, t td.Task, b string) (*Finding, error) {
 	if err != nil || alive {
 		return nil, err
 	}
-	return &Finding{KindNoAgent, t.ID, "is " + t.Status + " on bookmark " + b + in + " but no agent is working it", fix}, nil
+	return &Finding{Kind: KindNoAgent, Subject: t.ID, Message: "is " + t.Status + " on bookmark " + b + in + " but no agent is working it", Fix: fix}, nil
 }
 
 // Print writes the context, then one finding per block: subject and message,
