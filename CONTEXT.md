@@ -3,7 +3,7 @@
 Remit runs coding agents on tasks: the td tasks that describe the work, the jj
 workspaces that carry it, and how that work gets reviewed and landed. The user
 supplies intent (tasks) and judgement (approval, merge); everything between is
-Remit's. The command is still called `ai-ws`.
+Remit's.
 
 ## Tasks
 
@@ -88,7 +88,7 @@ _Avoid_: workspace, pane
 ## Work in version control
 
 **Registered repo**:
-A repository agents may work in. `ai-ws pickup on` registers it. Tasks whose
+A repository agents may work in. `remit pickup on` registers it. Tasks whose
 bookmark lives in another repo name it with a `repo:` label.
 _Avoid_: project, repo dir
 
