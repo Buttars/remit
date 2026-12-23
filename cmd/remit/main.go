@@ -74,6 +74,9 @@ func Main(name string, args []string) int {
 	if err != nil {
 		return c.exit(err)
 	}
+	if err := state.Default().Prepare(); err != nil {
+		return c.exit(err)
+	}
 	if cmd.name != "log" {
 		logx.Open(state.Default().Root, "remit")
 		cwd, _ := os.Getwd()

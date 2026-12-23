@@ -7,6 +7,11 @@ will follow semver once the first one ships.
 
 ### Added
 
+- State records its layout version in a `version` file. A newer remit
+  migrates older state on start, under `locks/migrate.lock`, after copying it
+  to `backup-<old version>/`. An older remit refuses state from a newer one,
+  naming both versions, and watchd exits when the version changes so its
+  service restarts it on the new binary.
 - `remit run` adopts a task started with td directly, outside a workspace: it
   gets a workspace and session as usual, and a comment naming the session that
   had started it. Refused while the main checkout has uncommitted changes.
