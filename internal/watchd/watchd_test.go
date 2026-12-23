@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Buttars/kybern/internal/gh"
 	"github.com/Buttars/kybern/internal/land"
@@ -27,7 +28,7 @@ func opened(t *testing.T) (*testrepo.Env, *watchd.Daemon) {
 	if err := (&land.Lander{Repo: repo, GH: gh.GH{R: e.Runner(), Dir: repo.Root}}).Land("w1"); err != nil {
 		t.Fatal(err)
 	}
-	return e, &watchd.Daemon{R: e.Runner(), Store: e.Store}
+	return e, &watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}
 }
 
 func poll(t *testing.T, e *testrepo.Env, d *watchd.Daemon) []string {
@@ -154,6 +155,33 @@ func TestClosedKeepsWorkspace(t *testing.T) {
 	}
 }
 
+func TestNothingDoneWhileConfigDoesNotParse(t *testing.T) {
+	t.Parallel()
+	e, d := pickupEnv(t)
+	e.Tasks = []td.Task{spec("td-1", "Build it", "open", "P2")}
+	e.ConfigTOML("land =\n")
+	d.Tick = time.Millisecond
+	run := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		if err := d.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	if got := e.Called("herdr", "tab create"); len(got) != 0 {
+		t.Fatalf("started a session under a config that doesn't parse: %v", got)
+	}
+	if n := e.Called("herdr", "notification"); len(n) != 1 || !strings.Contains(n[0], "doesn't parse") || !strings.Contains(n[0], "remit doctor") {
+		t.Fatalf("notifications = %v, want one naming remit doctor", n)
+	}
+	e.ConfigTOML("")
+	run()
+	if got := e.Called("herdr", "tab create"); len(got) != 1 {
+		t.Fatalf("tab create = %v, want pickup once the config parses", got)
+	}
+}
+
 func TestSingleInstance(t *testing.T) {
 	t.Parallel()
 	e := testrepo.New(t)
@@ -162,7 +190,7 @@ func TestSingleInstance(t *testing.T) {
 		t.Fatalf("lock: %v %v", ok, err)
 	}
 	defer unlock()
-	err = (&watchd.Daemon{R: e.Runner(), Store: e.Store}).Run(context.Background())
+	err = (&watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}).Run(context.Background())
 	if !errors.Is(err, watchd.ErrRunning) {
 		t.Fatalf("second daemon: %v, want ErrRunning", err)
 	}
@@ -178,7 +206,7 @@ func versioned(t *testing.T, v int) *watchd.Daemon {
 	if err := os.WriteFile(filepath.Join(e.Store.Root, "version"), []byte(strconv.Itoa(v)+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return &watchd.Daemon{R: e.Runner(), Store: e.Store}
+	return &watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}
 }
 
 // Each case runs watchd once on its own store: a child forked by a parallel
@@ -206,12 +234,12 @@ func TestStopsWhenStateVersionChanges(t *testing.T) {
 func pickupRepo(t *testing.T) (*testrepo.Env, *watchd.Daemon) {
 	t.Helper()
 	e := testrepo.New(t)
-	e.JJ("config", "set", "--repo", "ai-ws.pickup", "true")
+	e.Set("pickup", "true")
 	if err := e.Store.SaveRepo(e.Repo().Root); err != nil {
 		t.Fatal(err)
 	}
 	e.Tasks = []td.Task{{ID: "td-1", Status: "in_progress", Labels: []string{"bookmark:w1"}}}
-	return e, &watchd.Daemon{R: e.Runner(), Store: e.Store}
+	return e, &watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}
 }
 
 func blocks(e *testrepo.Env) []string { return e.Called("td", "block") }
@@ -346,7 +374,7 @@ func TestParentConflictNotBlamedOnDependent(t *testing.T) {
 func TestRepoWithoutPickupStillBlocksDeadAgents(t *testing.T) {
 	t.Parallel()
 	e, d := pickupRepo(t)
-	e.JJ("config", "unset", "--repo", "ai-ws.pickup")
+	e.Unset("pickup")
 	d.CheckAgents()
 	if got := blocks(e); len(got) != 1 {
 		t.Fatalf("blocks = %v, want the task whose tab is gone blocked", got)
@@ -387,7 +415,7 @@ func TestLandsQueuedBookmarks(t *testing.T) {
 	if err := e.Store.QueueLand(e.Root, "w1"); err != nil {
 		t.Fatal(err)
 	}
-	d := &watchd.Daemon{R: e.Runner(), Store: e.Store}
+	d := &watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}
 	d.LandQueued()
 	if len(e.PRs) != 1 {
 		t.Fatalf("PRs = %d, want the queued bookmark landed", len(e.PRs))
@@ -417,7 +445,7 @@ func TestPruneAllKeepsBookmarklessWorkspace(t *testing.T) {
 	if err := e.Store.SaveRepo(e.Root); err != nil {
 		t.Fatal(err)
 	}
-	(&watchd.Daemon{R: e.Runner(), Store: e.Store}).PruneAll()
+	(&watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}).PruneAll()
 	if _, err := os.Stat(e.WS("fresh")); err != nil {
 		t.Fatal("watchd pruned a workspace that has no bookmark yet")
 	}

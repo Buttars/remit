@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Buttars/kybern/internal/config"
 	"github.com/Buttars/kybern/internal/run"
 	"github.com/Buttars/kybern/internal/state"
 	"github.com/Buttars/kybern/internal/td"
@@ -39,6 +40,7 @@ type Env struct {
 	Root   string
 	Remote string
 	Store  state.Store
+	Config config.Dir
 
 	mu    sync.Mutex
 	Calls []run.Cmd
@@ -83,7 +85,9 @@ func env(dir string) (map[string]string, error) {
 	if err := os.WriteFile(cfg, []byte("[user]\nname = \"Test\"\nemail = \"test@example.com\"\n[ui]\npaginate = \"never\"\n"), 0o644); err != nil {
 		return nil, err
 	}
-	return map[string]string{"HOME": home, "JJ_CONFIG": cfg, "GIT_CONFIG_GLOBAL": "/dev/null"}, nil
+	// REMIT_CONFIG_DIR keeps anything that misses an Env's Config off the
+	// user's own config.
+	return map[string]string{"HOME": home, "JJ_CONFIG": cfg, "GIT_CONFIG_GLOBAL": "/dev/null", "REMIT_CONFIG_DIR": filepath.Join(dir, "remit-config")}, nil
 }
 
 // ShareEnv sets, once for the whole test binary, the environment New
@@ -122,6 +126,7 @@ func New(t testing.TB) *Env {
 		t:        t,
 		Base:     filepath.Join(tmp, "src"),
 		Store:    state.Store{Root: filepath.Join(tmp, "state")},
+		Config:   config.Dir(filepath.Join(tmp, "config")),
 		Agents:   map[string]string{},
 		Restored: map[string]int{},
 		PRs:      map[int]*FakePR{},
@@ -139,8 +144,7 @@ func New(t testing.TB) *Env {
 	e.JJ("bookmark", "create", "master", "-r", "@")
 	e.JJ("bookmark", "track", "master", "--remote", "origin")
 	e.JJ("git", "push", "--remote", "origin", "-b", "master")
-	// The repo's GitHub account, as ai-ws would resolve it.
-	e.JJ("config", "set", "--repo", "ai-ws.github-login", "me")
+	e.Set("adapter.github.login", "me")
 	e.JJ("new", "master")
 	return e
 }
@@ -160,6 +164,24 @@ func (e *Env) Sh(dir, name string, args ...string) string {
 		e.t.Fatal(err)
 	}
 	return out
+}
+
+func (e *Env) Set(key, value string) {
+	e.t.Helper()
+	must(e.t, config.Set(e.Config, key, value, ""))
+}
+
+const Agents = "[adapter.claude.agents]\nplan = { args = [\"--permission-mode\", \"plan\"] }\nbuild = { args = [\"--permission-mode\", \"default\"] }\n"
+
+func (e *Env) ConfigTOML(content string) {
+	e.t.Helper()
+	must(e.t, os.MkdirAll(string(e.Config), 0o755))
+	must(e.t, os.WriteFile(e.Config.Path(config.ConfigFile), []byte(content), 0o644))
+}
+
+func (e *Env) Unset(key string) {
+	e.t.Helper()
+	must(e.t, config.Unset(e.Config, key, ""))
 }
 
 // JJ runs jj in the default workspace.
@@ -236,7 +258,7 @@ func (e *Env) RemoteHead(branch string) string {
 
 func (e *Env) Repo() *ws.Repo {
 	e.t.Helper()
-	r, err := ws.Open(e.Runner(), e.Store, e.Root)
+	r, err := ws.Open(e.Runner(), e.Store, e.Config, e.Root)
 	must(e.t, err)
 	return r
 }

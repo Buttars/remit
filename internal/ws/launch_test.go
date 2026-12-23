@@ -84,7 +84,7 @@ func TestLaunchLabelsBeforeAgentAndScopesTab(t *testing.T) {
 	e := testrepo.New(t)
 	e.Tasks = []td.Task{spec("td-1", "Add a thing")}
 
-	name := launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+	name := launch(t, e, ws.Launch{Task: "td-1"})
 
 	if name != "add-a-thing" || !slices.Contains(e.Tasks[0].Labels, "bookmark:add-a-thing") {
 		t.Fatalf("name %q, labels %v", name, e.Tasks[0].Labels)
@@ -122,7 +122,7 @@ func TestLaunchStacksOnParent(t *testing.T) {
 	e.Workspace("parent", "master", "p.txt", "p\n")
 	e.Tasks = []td.Task{spec("td-2", "Child")}
 
-	launch(t, e, ws.Launch{Task: "td-2", On: "parent", Harness: "claude"})
+	launch(t, e, ws.Launch{Task: "td-2", On: "parent"})
 
 	if got := e.Log("child-"); len(got) != 1 || got[0] != "parent work" {
 		t.Fatalf("parent of child = %v, want parent's head", got)
@@ -134,7 +134,7 @@ func TestLaunchUndoesWorkspaceWhenLabelFails(t *testing.T) {
 	e.Tasks = []td.Task{spec("td-1", "Thing")}
 	e.Fail["td update"] = true
 
-	if _, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1", Harness: "claude"}); err == nil {
+	if _, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1"}); err == nil {
 		t.Fatal("Launch succeeded although labelling failed")
 	}
 	if exists(e.WS("thing")) {
@@ -153,7 +153,7 @@ func TestLaunchNoWaitKeepsPromptForLateAgent(t *testing.T) {
 	e.LateAgents = true
 	e.Tasks = []td.Task{spec("td-1", "Slow start")}
 
-	name := launch(t, e, ws.Launch{Task: "td-1", Harness: "claude", NoWait: true})
+	name := launch(t, e, ws.Launch{Task: "td-1", NoWait: true})
 
 	repo := e.Repo()
 	if err := ws.Deliver(e.Store, repo.Herdr); err != nil {
@@ -176,7 +176,7 @@ func TestLaunchQueuesStalledOpeningPrompt(t *testing.T) {
 	e.Tasks = []td.Task{spec("td-1", "Stalls")}
 	e.Fail["agent prompt"] = true
 
-	launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+	launch(t, e, ws.Launch{Task: "td-1"})
 
 	if msgs, _ := e.Store.Pending(); len(msgs) != 1 || !strings.Contains(msgs[0].Text, "Work td-1.") {
 		t.Fatalf("queued = %v, want the opening prompt kept for watchd", msgs)
@@ -204,7 +204,7 @@ func TestLaunchPromptNamesPlanDependencies(t *testing.T) {
 	e.Tasks = []td.Task{spec("td-1", "Thing"), plan, build}
 	e.Deps = map[string][]string{"td-1": {"td-b", "td-p"}}
 
-	launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+	launch(t, e, ws.Launch{Task: "td-1"})
 
 	got := e.Called("herdr", "agent prompt")
 	if len(got) != 1 || !strings.Contains(got[0], "Plan: comment on td-p ") || strings.Contains(got[0], "td-b") {
@@ -243,7 +243,7 @@ func TestLaunchRefusesTasksNotReadyToStart(t *testing.T) {
 			e.Tab("other", "working")
 			labels := slices.Clone(c.task.Labels)
 
-			_, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1", Harness: "claude"})
+			_, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1"})
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, c.want)
 			}
@@ -267,7 +267,7 @@ func TestLaunchAdoptsUnmanagedTask(t *testing.T) {
 	e := testrepo.New(t)
 	e.Tasks = []td.Task{unmanaged("td-1", "Thing")}
 
-	name := launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+	name := launch(t, e, ws.Launch{Task: "td-1"})
 
 	if name != "thing" || !slices.Contains(e.Tasks[0].Labels, "bookmark:thing") || e.Tasks[0].Status != "open" {
 		t.Fatalf("name %q, task %+v; want it labelled and unstarted for its new session", name, e.Tasks[0])
@@ -297,7 +297,7 @@ func TestLaunchRefusesUnmanagedTaskWithUncommittedWork(t *testing.T) {
 	e.Tasks = []td.Task{unmanaged("td-1", "Thing")}
 	e.Write("", "draft.txt", "half done\n")
 
-	_, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1", Harness: "claude"})
+	_, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1"})
 	if err == nil || !strings.Contains(err.Error(), "has uncommitted changes that may be its work") ||
 		!strings.Contains(err.Error(), "remit run td-1") {
 		t.Fatalf("err = %v", err)
@@ -318,7 +318,7 @@ func TestResumedAdoptionLeavesTheNewSessionsStart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+	launch(t, e, ws.Launch{Task: "td-1"})
 
 	if len(e.Called("td", "unstart")) != 0 || e.Tasks[0].Status != "in_progress" {
 		t.Fatal("resumed launch unstarted the task its new session had started")
@@ -374,7 +374,7 @@ func TestLaunchRefusesTasksThatCannotProgress(t *testing.T) {
 			e := testrepo.New(t)
 			e.Tasks, e.Deps = c.tasks, c.deps
 
-			_, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1", Harness: "claude"})
+			_, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1"})
 			for _, w := range c.want {
 				if err == nil || !strings.Contains(err.Error(), w) {
 					t.Fatalf("err = %v, want it to mention %q", err, w)
@@ -387,7 +387,7 @@ func TestLaunchRefusesTasksThatCannotProgress(t *testing.T) {
 				t.Fatal("refused launch left a workspace, label or tab behind")
 			}
 
-			if name, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1", Harness: "claude", Force: true}); err != nil || name != "thing" {
+			if name, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1", Force: true}); err != nil || name != "thing" {
 				t.Fatalf("forced launch = %q, %v", name, err)
 			}
 		})
@@ -405,7 +405,7 @@ func TestLaunchStartsEpicWithAStartableChild(t *testing.T) {
 	e.Deps = map[string][]string{"td-2": {"td-4"}}
 	e.Tasks = append(e.Tasks, td.Task{ID: "td-4", Status: "in_review"})
 
-	if name := launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"}); name != "epic" {
+	if name := launch(t, e, ws.Launch{Task: "td-1"}); name != "epic" {
 		t.Fatalf("name = %q", name)
 	}
 }
@@ -414,7 +414,7 @@ func TestLaunchFocus(t *testing.T) {
 	for _, focus := range []bool{true, false} {
 		e := testrepo.New(t)
 		e.Tasks = []td.Task{spec("td-1", "Thing")}
-		launch(t, e, ws.Launch{Task: "td-1", Harness: "claude", Focus: focus})
+		launch(t, e, ws.Launch{Task: "td-1", Focus: focus})
 		tabs := e.Called("herdr", "tab create")
 		if len(tabs) != 1 || strings.Contains(tabs[0], "--no-focus") == focus {
 			t.Fatalf("focus %v: tab create = %v", focus, tabs)
@@ -427,17 +427,17 @@ func TestLaunchHerdrWorkspace(t *testing.T) {
 		e := testrepo.New(t)
 		e.HerdrWorkspaces = map[string]string{"agents": "w9"}
 		e.Tasks = []td.Task{spec("td-1", "Thing")}
-		launch(t, e, ws.Launch{Task: "td-1", Harness: "claude", HerdrWorkspace: "w1"})
+		launch(t, e, ws.Launch{Task: "td-1", HerdrWorkspace: "w1"})
 		if tabs := e.Called("herdr", "tab create"); len(tabs) != 1 || !strings.Contains(tabs[0], "--workspace w1 ") {
 			t.Fatalf("tab create = %v", tabs)
 		}
 	})
 	t.Run("set overrides the caller's workspace", func(t *testing.T) {
 		e := testrepo.New(t)
-		e.JJ("config", "set", "--repo", "ai-ws.herdr-workspace", "agents")
+		e.Set("adapter.herdr.workspace", "agents")
 		e.HerdrWorkspaces = map[string]string{"agents": "w9", "other": "w1"}
 		e.Tasks = []td.Task{spec("td-1", "Thing")}
-		launch(t, e, ws.Launch{Task: "td-1", Harness: "claude", HerdrWorkspace: "w1"})
+		launch(t, e, ws.Launch{Task: "td-1", HerdrWorkspace: "w1"})
 		if tabs := e.Called("herdr", "tab create"); len(tabs) != 1 || !strings.Contains(tabs[0], "--workspace w9 ") {
 			t.Fatalf("tab create = %v", tabs)
 		}
@@ -447,9 +447,9 @@ func TestLaunchHerdrWorkspace(t *testing.T) {
 	})
 	t.Run("missing workspace is created and its tab used", func(t *testing.T) {
 		e := testrepo.New(t)
-		e.JJ("config", "set", "--repo", "ai-ws.herdr-workspace", "agents")
+		e.Set("adapter.herdr.workspace", "agents")
 		e.Tasks = []td.Task{spec("td-1", "Thing")}
-		name := launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+		name := launch(t, e, ws.Launch{Task: "td-1"})
 		created := e.Called("herdr", "workspace create")
 		if len(created) != 1 || !strings.Contains(created[0], "--label agents") || !strings.Contains(created[0], "--env TD_TASK=td-1") || !strings.Contains(created[0], "--no-focus") {
 			t.Fatalf("workspace create = %v", created)
@@ -470,7 +470,7 @@ func TestLaunchHerdrWorkspace(t *testing.T) {
 	})
 	t.Run("relaunch uses it too", func(t *testing.T) {
 		e := testrepo.New(t)
-		e.JJ("config", "set", "--repo", "ai-ws.herdr-workspace", "agents")
+		e.Set("adapter.herdr.workspace", "agents")
 		e.HerdrWorkspaces = map[string]string{"agents": "w9"}
 		e.Workspace("thing", "master", "t.txt", "t\n")
 		if err := e.Repo().Relaunch("td-1", "thing", "claude", "go", state.Session{}); err != nil {
@@ -491,7 +491,7 @@ func TestLaunchRestartsTaskWhoseAgentIsGone(t *testing.T) {
 	e.Tasks = []td.Task{task}
 	e.Tab("thing", "") // watchd blocked it: the tab is open, its agent gone
 
-	name := launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+	name := launch(t, e, ws.Launch{Task: "td-1"})
 	if name != "thing" {
 		t.Fatalf("name = %q, want the existing bookmark", name)
 	}
@@ -513,7 +513,7 @@ func TestLaunchRecordsTheNewSession(t *testing.T) {
 	defer stubSessionID("sid")()
 	e := testrepo.New(t)
 	e.Tasks = []td.Task{spec("td-1", "Thing")}
-	launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+	launch(t, e, ws.Launch{Task: "td-1"})
 	if s, err := e.Store.LoadSession(e.Root, "td-1"); err != nil || s == nil || s.Harness != "claude" || s.ID != "sid" {
 		t.Fatalf("session = %+v, %v", s, err)
 	}
@@ -541,7 +541,8 @@ func TestRestartResumesTheRecordedSession(t *testing.T) {
 	if err := e.Store.SaveReturnNote(e.Root, "td-1", "td-1 was rejected: fix it."); err != nil {
 		t.Fatal(err)
 	}
-	launch(t, e, ws.Launch{Task: "td-1", Harness: "claude", Config: agents})
+	e.ConfigTOML(testrepo.Agents)
+	launch(t, e, ws.Launch{Task: "td-1"})
 	if runs := e.Called("herdr", "pane run"); len(runs) != 1 || !strings.HasSuffix(runs[0], " claude --permission-mode default --resume abc") {
 		t.Fatalf("pane run = %v", runs)
 	}
@@ -561,7 +562,7 @@ func TestRestartWithoutASessionStartsAfresh(t *testing.T) {
 	if err := e.Store.SaveSession(e.Root, "td-1", state.Session{Harness: "opencode", ID: "ses_x"}); err != nil {
 		t.Fatal(err)
 	}
-	launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+	launch(t, e, ws.Launch{Task: "td-1"})
 	if runs := e.Called("herdr", "pane run"); len(runs) != 1 || !strings.HasSuffix(runs[0], " claude --session-id new") {
 		t.Fatalf("pane run = %v", runs)
 	}
@@ -616,7 +617,7 @@ func TestLaunchAllowsEnvBeforeAgent(t *testing.T) {
 			}
 			e.Tasks = []td.Task{spec("td-1", "Thing")}
 
-			launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+			launch(t, e, ws.Launch{Task: "td-1"})
 
 			direnv, devenv := e.Called("direnv", "allow"), e.Called("devenv", "allow")
 			if len(direnv) != c.direnv || len(devenv) != c.devenv {
@@ -642,7 +643,7 @@ func TestLaunchHoldsDevShellThatDiffersFromTrunk(t *testing.T) {
 			e.Workspace("base", "master", file, "changed\n")
 			e.Tasks = []td.Task{spec("td-1", "Thing")}
 
-			launch(t, e, ws.Launch{Task: "td-1", On: "base", Harness: "claude", NoWait: true})
+			launch(t, e, ws.Launch{Task: "td-1", On: "base", NoWait: true})
 
 			if got := append(e.Called("direnv", "allow"), e.Called("devenv", "allow")...); len(got) != 0 {
 				t.Fatalf("allowed %v", got)
@@ -661,13 +662,26 @@ func TestLaunchAllowsDevShellMatchingTrunk(t *testing.T) {
 	e.Workspace("base", "master", "other.txt", "x\n")
 	e.Tasks = []td.Task{spec("td-1", "Thing")}
 
-	launch(t, e, ws.Launch{Task: "td-1", On: "base", Harness: "claude", NoWait: true})
+	launch(t, e, ws.Launch{Task: "td-1", On: "base", NoWait: true})
 
 	if len(e.Called("direnv", "allow")) != 1 || len(e.Called("devenv", "allow")) != 1 {
 		t.Fatalf("direnv %v, devenv %v", e.Called("direnv", "allow"), e.Called("devenv", "allow"))
 	}
 	if msgs, _ := e.Store.Pending(); len(msgs) != 1 || strings.Contains(msgs[0].Text, "dev shell") {
 		t.Fatalf("opening prompt = %+v", msgs)
+	}
+}
+
+func TestLaunchAllowsOnlyTheSelectedEnvironment(t *testing.T) {
+	e := testrepo.New(t)
+	onTrunk(e, ".envrc", "devenv.nix")
+	e.Set("adapters.environment", "devenv")
+	e.Tasks = []td.Task{spec("td-1", "Thing")}
+
+	launch(t, e, ws.Launch{Task: "td-1"})
+
+	if len(e.Called("direnv", "allow")) != 0 || len(e.Called("devenv", "allow")) != 1 {
+		t.Fatalf("direnv %v, devenv %v; want devenv only", e.Called("direnv", "allow"), e.Called("devenv", "allow"))
 	}
 }
 
@@ -678,7 +692,7 @@ func TestLaunchSkipsMissingEnvTools(t *testing.T) {
 	e.Missing["devenv"] = true
 	e.Tasks = []td.Task{spec("td-1", "Thing")}
 
-	launch(t, e, ws.Launch{Task: "td-1", Harness: "claude"})
+	launch(t, e, ws.Launch{Task: "td-1"})
 
 	if len(e.Called("herdr", "tab create")) != 1 {
 		t.Fatal("agent not started")
@@ -699,7 +713,7 @@ func TestLaunchToleratesDevenvAllowFailingUnderDirenv(t *testing.T) {
 			e.Fail["devenv allow"] = true
 			e.Tasks = []td.Task{spec("td-1", "Thing")}
 
-			_, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1", Harness: "claude"})
+			_, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-1"})
 
 			if started := len(e.Called("herdr", "tab create")) == 1; started != c.started || (err == nil) != c.started {
 				t.Fatalf("started %v, err %v", started, err)
@@ -729,7 +743,7 @@ func TestLaunchStartsAgentInDevenvShell(t *testing.T) {
 				onTrunk(e, c.files...)
 			}
 			e.Missing["devenv"] = c.missing
-			l := ws.Launch{Task: "td-1", Harness: "claude"}
+			l := ws.Launch{Task: "td-1"}
 			if c.changed != "" {
 				e.Workspace("base", "master", c.changed, "changed\n")
 				l.On, l.NoWait = "base", true
@@ -773,15 +787,16 @@ func TestLaunchStartsTheTasksAgent(t *testing.T) {
 	unknown := spec("td-2", "Unknown")
 	unknown.Labels = []string{"agent:review"}
 	e.Tasks = []td.Task{planned, unknown, spec("td-3", "Built")}
+	e.ConfigTOML(testrepo.Agents)
 
-	launch(t, e, ws.Launch{Task: "td-1", Harness: "claude", Config: agents})
-	launch(t, e, ws.Launch{Task: "td-3", Harness: "claude", Config: agents})
+	launch(t, e, ws.Launch{Task: "td-1"})
+	launch(t, e, ws.Launch{Task: "td-3"})
 	runs := e.Called("herdr", "pane run")
 	if len(runs) != 2 || !strings.HasSuffix(runs[0], " claude --permission-mode plan --session-id sid") || !strings.HasSuffix(runs[1], " claude --permission-mode default --session-id sid") {
 		t.Fatalf("pane run = %v", runs)
 	}
 
-	_, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-2", Harness: "claude", Config: agents, Force: true})
+	_, err := e.Repo().Launch(td.TD{R: e.Runner(), Dir: e.Root}, ws.Launch{Task: "td-2", Force: true})
 	if err == nil || !strings.Contains(err.Error(), "agent:review") {
 		t.Fatalf("Launch(unknown agent) err = %v", err)
 	}

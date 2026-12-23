@@ -104,7 +104,7 @@ func BookmarkRepo(r run.Runner, store state.Store, repo *ws.Repo, t td.Task) (*w
 	}
 	for _, root := range roots {
 		if filepath.Base(root) == name {
-			return ws.Open(r, store, root)
+			return ws.Open(r, store, repo.ConfigDir(), root)
 		}
 	}
 	return nil, nil
@@ -115,7 +115,7 @@ func BookmarkRepo(r run.Runner, store state.Store, repo *ws.Repo, t td.Task) (*w
 // task whose agent is gone is blocked instead, and its review note kept for
 // `remit run`, which restarts it.
 func (d *Daemon) ReturnRejected(root string) error {
-	repo, err := ws.Open(d.R, d.Store, root)
+	repo, err := ws.Open(d.R, d.Store, d.Config, root)
 	if err != nil {
 		return err
 	}

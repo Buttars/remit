@@ -12,6 +12,8 @@ will follow semver once the first one ships.
   to `backup-<old version>/`. An older remit refuses state from a newer one,
   naming both versions, and watchd exits when the version changes so its
   service restarts it on the new binary.
+- `remit config show`, `get`, `set` and `unset` read and change settings,
+  showing the layer each value comes from.
 - `remit run` adopts a task started with td directly, outside a workspace: it
   gets a workspace and session as usual, and a comment naming the session that
   had started it. Refused while the main checkout has uncommitted changes.
@@ -22,6 +24,23 @@ will follow semver once the first one ships.
 
 ### Changed
 
+- **Settings move to `~/.config/remit/`.** Remit reads `config.toml`, yours,
+  and `local.toml`, which `remit config set` and `unset` and `remit pickup`
+  write; `[repos.NAME]` tables hold one repo's own settings
+  (`remit help config`). `ai-ws.*` jj keys, `~/.config/ai-ws/config.json`,
+  `HERDR_AGENT` and `AI_WS_CHECK_INTERVAL`/`AI_WS_WATCH_INTERVAL` no longer
+  configure anything: the harness is `adapters.harness`, agents are
+  `adapter.HARNESS.agents`, and `ai-ws.max-agents` is `max-sessions`.
+  `remit doctor` names each leftover with the command that sets it.
+- A config file that doesn't parse stops every command but `remit doctor` and
+  `remit config`, naming the file and line. watchd does nothing until it
+  parses, and notifies once.
+- `remit doctor` checks the config: unknown keys with the closest known one,
+  values of the wrong type or out of range, unknown adapters, repos whose path
+  is missing or shared, and, as a note that doesn't fail it, a `local.toml`
+  value overriding `config.toml`'s.
+- `adapters.environment` chooses which of direnv and devenv are allowed in new
+  workspaces.
 - `remit status [WORK] [--json]` shows state only, one row or all, and drops
   its FLAGS column. What it flagged is now a `remit doctor` finding with its
   fix: an open PR with no session, closed work that hasn't landed, a stale

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Buttars/kybern/internal/config"
 	"github.com/Buttars/kybern/internal/gh"
 	"github.com/Buttars/kybern/internal/herdr"
 	"github.com/Buttars/kybern/internal/jj"
@@ -59,6 +60,7 @@ type Daemon struct {
 	// pruned; Check how often td tasks and agents are checked (Poll when
 	// zero); Tick how often queued messages and landings are tried.
 	Poll, Check, Tick time.Duration
+	Config            config.Dir
 
 	// told is the last reason given, per repo and epic, for not validating
 	// an epic, so the user hears it once rather than on every check.
@@ -80,6 +82,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		check = d.Poll
 	}
 	var polled, checked time.Time
+	broken := ""
 	for {
 		// An old watchd must never write a newer layout, so it leaves the
 		// state to the binary that migrated it.
@@ -90,6 +93,22 @@ func (d *Daemon) Run(ctx context.Context) error {
 		if mine := state.Current(); now != mine {
 			return StateChangedError{From: mine, To: now}
 		}
+		// A config that doesn't parse would have repos fall back to defaults,
+		// such as another harness, so nothing is done until it parses.
+		if _, err := config.Load(d.Config); err != nil {
+			if err.Error() != broken {
+				warnf("%v; watchd does nothing until it parses (run: remit doctor)", err)
+				herdr.Herdr{R: d.R}.Notify("remit: config", err.Error()+"; watchd waits until it parses. run: remit doctor", "request")
+				broken = err.Error()
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(d.Tick):
+			}
+			continue
+		}
+		broken = ""
 		if err := ws.Deliver(d.Store, herdr.Herdr{R: d.R}); err != nil {
 			warnf("delivering messages: %v", err)
 		}
@@ -144,7 +163,7 @@ func (d *Daemon) LandQueued() {
 }
 
 func (d *Daemon) landQueued(req state.LandRequest) error {
-	repo, err := ws.Open(d.R, d.Store, req.Repo)
+	repo, err := ws.Open(d.R, d.Store, d.Config, req.Repo)
 	if err != nil {
 		return err
 	}
@@ -170,7 +189,7 @@ func (d *Daemon) PruneAll() {
 		if _, err := os.Stat(root); err != nil {
 			continue
 		}
-		repo, err := ws.Open(d.R, d.Store, root)
+		repo, err := ws.Open(d.R, d.Store, d.Config, root)
 		if err == nil {
 			var l *land.Lander
 			if l, err = land.New(d.R, repo, ""); err == nil {
@@ -188,7 +207,7 @@ func (d *Daemon) PollPR(rec state.PR) error {
 	if _, err := os.Stat(rec.Repo); err != nil {
 		return d.Store.DeletePR(rec.Repo, rec.Name)
 	}
-	repo, err := ws.Open(d.R, d.Store, rec.Repo)
+	repo, err := ws.Open(d.R, d.Store, d.Config, rec.Repo)
 	if err != nil {
 		return err
 	}
@@ -306,7 +325,7 @@ func (d *Daemon) CheckAgents() {
 // agent. A blocked task is neither, so it is blocked once. A
 // herdr error stops the check before any task is blocked on its account.
 func (d *Daemon) CheckRepoAgents(root string) error {
-	repo, err := ws.Open(d.R, d.Store, root)
+	repo, err := ws.Open(d.R, d.Store, d.Config, root)
 	if err != nil {
 		return err
 	}

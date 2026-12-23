@@ -12,17 +12,22 @@ import (
 	"github.com/Buttars/kybern/internal/ws"
 )
 
-var agents = config.Config{Agents: map[string]map[string]config.Session{
-	"plan": {
-		"claude":   {Args: []string{"--permission-mode", "plan"}},
-		"opencode": {Agent: "plan"},
+var agents = map[string]map[string]config.Agent{
+	"claude": {
+		"plan":  {Args: []string{"--permission-mode", "plan"}},
+		"build": {Args: []string{"--permission-mode", "default"}},
+		"odd":   {Args: []string{"--agent", "it's odd"}},
 	},
-	"build": {
-		"claude":   {Args: []string{"--permission-mode", "default"}},
-		"opencode": {Agent: "build"},
-	},
-	"odd": {"claude": {Args: []string{"--agent", "it's odd"}}},
-}}
+	"opencode": {"plan": {Agent: "plan"}, "build": {Agent: "build"}},
+}
+
+func settings(harness string, bare bool) config.Settings {
+	s := config.Settings{Harness: harness, Agents: agents[harness]}
+	if bare {
+		s.Agents = nil
+	}
+	return s
+}
 
 func TestSessionCommand(t *testing.T) {
 	defer stubSessionID("sid")()
@@ -30,29 +35,28 @@ func TestSessionCommand(t *testing.T) {
 		return td.Task{ID: "td-1", Type: typ, Labels: labels}
 	}
 	for _, c := range []struct {
-		cfg     config.Config
+		bare    bool
 		harness string
 		t       td.Task
 		want    string
 	}{
-		{agents, "claude", task("task"), "claude --permission-mode default --session-id sid"},
-		{agents, "claude", task("epic"), "claude --permission-mode plan --session-id sid"},
-		{agents, "/bin/claude --verbose", task("task", "agent:plan"), "/bin/claude --verbose --permission-mode plan --session-id sid"},
-		{agents, "opencode", task("epic"), "remit internal session-exec --record td-1 plan -- opencode"},
-		{agents, "opencode", task("task"), "remit internal session-exec --record td-1 build -- opencode"},
-		{agents, "claude", task("task", "agent:odd"), `claude --agent 'it'\''s odd' --session-id sid`},
+		{false, "claude", task("task"), "claude --permission-mode default --session-id sid"},
+		{false, "claude", task("epic"), "claude --permission-mode plan --session-id sid"},
+		{false, "claude", task("task", "agent:plan"), "claude --permission-mode plan --session-id sid"},
+		{false, "opencode", task("epic"), "remit internal session-exec --record td-1 plan -- opencode"},
+		{false, "opencode", task("task"), "remit internal session-exec --record td-1 build -- opencode"},
+		{false, "claude", task("task", "agent:odd"), `claude --agent 'it'\''s odd' --session-id sid`},
 		// Without settings for the default agent the harness starts as it is.
-		{config.Config{}, "claude", task("task"), "claude --session-id sid"},
+		{true, "claude", task("task"), "claude --session-id sid"},
 		// opencode always goes through session-exec, which records the session.
-		{config.Config{}, "opencode", task("task"), "remit internal session-exec --record td-1 '' -- opencode"},
-		{agents, "kiro", task("epic"), "kiro"},
+		{true, "opencode", task("task"), "remit internal session-exec --record td-1 '' -- opencode"},
 	} {
-		got, sess, err := ws.SessionCommand(c.cfg, c.harness, c.t)
+		got, sess, err := ws.SessionCommand(settings(c.harness, c.bare), c.t)
 		if err != nil || got != c.want {
 			t.Errorf("SessionCommand(%s, %s %v) = %q, %v; want %q", c.harness, c.t.Type, c.t.Labels, got, err, c.want)
 		}
 		wantSess := state.Session{}
-		if ws.HarnessName(c.harness) == "claude" {
+		if c.harness == "claude" {
 			wantSess = state.Session{Harness: "claude", ID: "sid"}
 		}
 		if sess != wantSess {
@@ -68,7 +72,7 @@ func TestSessionCommand(t *testing.T) {
 		{"opencode", task("task", "agent:odd"), "agent:odd"},
 		{"claude", task("task", "agent:plan", "agent:build"), "a single agent: label"},
 	} {
-		if _, _, err := ws.SessionCommand(agents, c.harness, c.t); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, _, err := ws.SessionCommand(settings(c.harness, false), c.t); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("SessionCommand(%s, %v) err = %v, want one naming %q", c.harness, c.t.Labels, err, c.want)
 		}
 	}
@@ -106,7 +110,8 @@ func TestResumeCommand(t *testing.T) {
 	plan := td.Task{ID: "td-2", Type: "epic"}
 	resume := func(harness string, task td.Task) string {
 		t.Helper()
-		got, err := repo.ResumeCommand(agents, harness, task)
+		repo.Settings = settings(harness, false)
+		got, err := repo.ResumeCommand(task)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +137,6 @@ func TestResumeCommand(t *testing.T) {
 		// A session from another harness, or a harness that can't resume, starts afresh.
 		{"opencode", build, ""},
 		{"claude", plan, ""},
-		{"kiro", build, ""},
 	} {
 		if got := resume(c.harness, c.t); got != c.want {
 			t.Errorf("ResumeCommand(%s, %s) = %q, want %q", c.harness, c.t.ID, got, c.want)

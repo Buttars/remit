@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Buttars/kybern/internal/config"
 	"github.com/Buttars/kybern/internal/herdr"
 	"github.com/Buttars/kybern/internal/jj"
 	"github.com/Buttars/kybern/internal/pickup"
@@ -101,11 +100,7 @@ type Launch struct {
 	// work. Empty means trunk().
 	On             string
 	HerdrWorkspace string
-	// Harness is the harness command ($HERDR_AGENT); Config says how it
-	// starts a session in the task's agent.
-	Harness string
-	Config  config.Config
-	Focus   bool
+	Focus          bool
 	// NoWait queues the opening prompt for watchd at once instead of waiting
 	// up to AgentWait for the agent.
 	NoWait bool
@@ -252,7 +247,7 @@ func (r *Repo) Launch(tasks td.TD, l Launch) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	known := l.Config.Known(HarnessName(l.Harness))
+	known := r.Settings.Known()
 	if b := task.Label("bookmark"); b != "" && task.Status != "closed" && task.Status != "in_review" {
 		if alive, err := r.AgentAlive(b); err != nil || alive {
 			if err == nil {
@@ -260,12 +255,12 @@ func (r *Repo) Launch(tasks td.TD, l Launch) (string, error) {
 			}
 			return "", err
 		}
-		return b, r.restart(tasks, l.Config, l.Harness, task, b)
+		return b, r.restart(tasks, task, b)
 	}
 	if err := startable(task, known); err != nil {
 		return "", err
 	}
-	agent, sess, err := SessionCommand(l.Config, l.Harness, task)
+	agent, sess, err := SessionCommand(r.Settings, task)
 	if err != nil {
 		return "", err
 	}
@@ -487,15 +482,15 @@ func RestartPrompt(task, bookmark string) string {
 // resumes the task's recorded session where the harness can, and otherwise
 // starts a fresh one with the opening prompt. A review note watchd kept for
 // the task while its agent was gone goes with the first prompt.
-func (r *Repo) restart(tasks td.TD, cfg config.Config, harness string, task td.Task, name string) error {
-	agent, err := r.ResumeCommand(cfg, harness, task)
+func (r *Repo) restart(tasks td.TD, task td.Task, name string) error {
+	agent, err := r.ResumeCommand(task)
 	if err != nil {
 		return err
 	}
 	var sess state.Session
 	text := RestartPrompt(task.ID, name)
 	if agent == "" {
-		if agent, sess, err = SessionCommand(cfg, harness, task); err != nil {
+		if agent, sess, err = SessionCommand(r.Settings, task); err != nil {
 			return err
 		}
 		plans, err := Plans(tasks, task.ID)
@@ -568,9 +563,9 @@ func (r *Repo) Relaunch(task, name, agent, text string, sess state.Session) erro
 }
 
 // where is the herdr workspace for a new agent tab: the repo's
-// ai-ws.herdr-workspace when set, else id, else the focused one.
+// adapter.herdr.workspace when set, else id, else the focused one.
 func (r *Repo) where(id string) herdr.Where {
-	if label := r.JJ.Config("ai-ws.herdr-workspace"); label != "" {
+	if label := r.Settings.HerdrWorkspace; label != "" {
 		return herdr.Where{Label: label}
 	}
 	return herdr.Where{ID: id}

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Buttars/kybern/internal/config"
 	"github.com/Buttars/kybern/internal/jj"
 	"github.com/Buttars/kybern/internal/pickup"
 	"github.com/Buttars/kybern/internal/run"
@@ -28,6 +29,7 @@ type Reviewer struct {
 	Store    state.Store
 	Projects string // ~/Projects
 	TD       td.TD  // runs where the command was started
+	Config   config.Dir
 }
 
 // Target is where a task's work lives.
@@ -114,7 +116,7 @@ func (rv Reviewer) PickOpen() (Target, error) {
 // Go focuses the agent in the target's workspace tab, or the tab when no
 // agent runs there.
 func (rv Reviewer) Go(dir string, t Target) error {
-	repo, err := ws.Open(rv.R, rv.Store, dir)
+	repo, err := ws.Open(rv.R, rv.Store, rv.Config, dir)
 	if err != nil {
 		return err
 	}
@@ -302,7 +304,7 @@ func (rv Reviewer) Closed(cwd, id string) (stopped bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	repo, err := ws.Open(rv.R, rv.Store, dir)
+	repo, err := ws.Open(rv.R, rv.Store, rv.Config, dir)
 	if err != nil {
 		return false, err
 	}

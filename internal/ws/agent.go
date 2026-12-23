@@ -4,8 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/Buttars/kybern/internal/config"
@@ -15,38 +13,19 @@ import (
 	"github.com/Buttars/kybern/internal/td"
 )
 
-// Harnesses are the harness names ai-ws knows how to start sessions in.
-var Harnesses = []string{"claude", "opencode"}
-
-func DefaultAgent() string {
-	if a := os.Getenv("HERDR_AGENT"); a != "" {
-		return a
-	}
-	return "claude"
-}
-
-// HarnessName is the config key for a harness command: the base name of its
-// first word.
-func HarnessName(command string) string {
-	f := strings.Fields(command)
-	if len(f) == 0 {
-		return ""
-	}
-	return filepath.Base(f[0])
-}
-
-// SessionCommand is the harness command that starts a new session in the
-// agent task t asks for (pickup.Agent), and the session ai-ws records for t
-// before it starts: claude takes the ID ai-ws picks, while opencode's
-// session-exec records the one it creates, leaving sess.ID empty. A default agent without settings for the harness leaves
-// the command as it is; a named one is refused, as pickup.Missing refuses it.
-func SessionCommand(cfg config.Config, harness string, t td.Task) (cmd string, sess state.Session, err error) {
-	h := HarnessName(harness)
-	if missing := pickup.AgentMissing(t, cfg.Known(h)); missing != "" {
+// SessionCommand is the harness command (s.Harness) that starts a new
+// session in the agent task t asks for (pickup.Agent), and the session Remit
+// records for t before it starts: claude takes the ID Remit picks, while
+// opencode's session-exec records the one it creates, leaving sess.ID empty.
+// A default agent without settings for the harness leaves the command as it
+// is; a named one is refused, as pickup.Missing refuses it.
+func SessionCommand(s config.Settings, t td.Task) (cmd string, sess state.Session, err error) {
+	h := s.Harness
+	if missing := pickup.AgentMissing(t, s.Known()); missing != "" {
 		return "", sess, fmt.Errorf("%s needs %s for %s", t.ID, missing, h)
 	}
 	name, _ := pickup.Agent(t)
-	cmd = agentSession(cfg, harness, name, t.ID)
+	cmd = agentSession(s, name, t.ID)
 	if h == "claude" {
 		sess = state.Session{Harness: h, ID: NewSessionID()}
 		cmd += " --session-id " + sess.ID
@@ -73,8 +52,8 @@ var resumeFlag = map[string]string{
 // recorded for it, or "" when there is none to resume:
 // none recorded, one recorded under another harness, or a harness that
 // can't resume.
-func (r *Repo) ResumeCommand(cfg config.Config, harness string, t td.Task) (string, error) {
-	h := HarnessName(harness)
+func (r *Repo) ResumeCommand(t td.Task) (string, error) {
+	h := r.Settings.Harness
 	flag := resumeFlag[h]
 	if flag == "" {
 		return "", nil
@@ -84,28 +63,28 @@ func (r *Repo) ResumeCommand(cfg config.Config, harness string, t td.Task) (stri
 		return "", err
 	}
 	name, _ := pickup.Agent(t)
-	cmd := harness
-	for _, a := range cfg.Agents[name][h].Args {
+	cmd := h
+	for _, a := range r.Settings.Agents[name].Args {
 		cmd += " " + quote(a)
 	}
 	return cmd + " " + flag + " " + quote(sess.ID), nil
 }
 
-// agentSession is harness started in agent name, or harness as it is when
-// name has no settings for it. With task set, an opencode session always
-// goes through session-exec, so its ID is recorded under task.
-func agentSession(cfg config.Config, harness, name, task string) string {
-	s := cfg.Agents[name][HarnessName(harness)]
-	cmd := harness
-	for _, a := range s.Args {
-		cmd += " " + quote(a)
+// agentSession is the harness started in agent name, or as it is when name
+// has no settings for it. With task set, an opencode session always goes
+// through session-exec, so its ID is recorded under task.
+func agentSession(s config.Settings, name, task string) string {
+	a := s.Agents[name]
+	cmd := s.Harness
+	for _, arg := range a.Args {
+		cmd += " " + quote(arg)
 	}
-	if s.Agent != "" || task != "" && HarnessName(harness) == "opencode" {
+	if a.Agent != "" || task != "" && s.Harness == "opencode" {
 		exec := "remit internal session-exec "
 		if task != "" {
 			exec += "--record " + quote(task) + " "
 		}
-		cmd = exec + quote(s.Agent) + " -- " + cmd
+		cmd = exec + quote(a.Agent) + " -- " + cmd
 	}
 	return cmd
 }

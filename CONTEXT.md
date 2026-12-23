@@ -72,7 +72,7 @@ _Avoid_: reviewed, accepted, done
 A named way of working, such as plan, build or validate, that a session starts
 in. A task picks one with an `agent:<name>` label; otherwise an epic gets plan
 and any other task build. Each harness maps it to its own agent or mode
-(`ai.ws.agents`). Older code and `$HERDR_AGENT` still say "agent" for the
+(`adapter.<harness>.agents`). Older code and herdr still say "agent" for the
 harness itself.
 _Avoid_: role, mode, persona
 

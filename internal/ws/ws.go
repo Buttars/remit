@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Buttars/kybern/internal/config"
 	"github.com/Buttars/kybern/internal/herdr"
 	"github.com/Buttars/kybern/internal/jj"
 	"github.com/Buttars/kybern/internal/logx"
@@ -23,26 +24,43 @@ import (
 var ErrDirty = errors.New("workspace has uncommitted changes")
 
 type Repo struct {
-	Root  string // default workspace root
-	Name  string // basename of Root
-	JJ    jj.JJ  // runs in Root
-	Herdr herdr.Herdr
-	Store state.Store
+	Root       string // default workspace root
+	Name       string // basename of Root
+	JJ         jj.JJ  // runs in Root
+	Herdr      herdr.Herdr
+	Store      state.Store
+	Config     *config.Config
+	ConfigName string
+	Settings   config.Settings
 }
 
-// Open finds the repo containing dir, from any of its workspaces.
-func Open(r run.Runner, store state.Store, dir string) (*Repo, error) {
+// Open finds the repo containing dir, from any of its workspaces. A config
+// file that doesn't parse counts as empty here: commands refuse to run
+// before they open a repo, and doctor reports it.
+func Open(r run.Runner, store state.Store, conf config.Dir, dir string) (*Repo, error) {
 	root, err := jj.JJ{R: r, Dir: dir}.WorkspaceRoot("default")
 	if err != nil {
 		return nil, err
 	}
+	cfg, _ := config.Load(conf)
+	name := cfg.RepoFor(root)
 	return &Repo{
-		Root:  root,
-		Name:  filepath.Base(root),
-		JJ:    jj.JJ{R: r, Dir: root},
-		Herdr: herdr.Herdr{R: r},
-		Store: store,
+		Root:       root,
+		Name:       filepath.Base(root),
+		JJ:         jj.JJ{R: r, Dir: root},
+		Herdr:      herdr.Herdr{R: r},
+		Store:      store,
+		Config:     cfg,
+		ConfigName: name,
+		Settings:   cfg.Settings(name),
 	}, nil
+}
+
+func (r *Repo) ConfigDir() config.Dir {
+	if r.Config == nil {
+		return ""
+	}
+	return r.Config.Dir
 }
 
 func (r *Repo) Dir(name string) string {
@@ -241,6 +259,7 @@ func (r *Repo) Create(name, herdrWorkspace, agent string) error {
 // envTool is an environment adapter: the files its allow trusts, the first
 // of which marks it in use, and the command that allows them in dir.
 type envTool struct {
+	name  string
 	files []string
 	allow func(dir string) run.Cmd
 	// fix is allow as the user runs it.
@@ -248,10 +267,10 @@ type envTool struct {
 }
 
 var envTools = []envTool{
-	{[]string{".envrc"},
+	{"direnv", []string{".envrc"},
 		func(dir string) run.Cmd { return run.Cmd{Name: "direnv", Args: []string{"allow", dir}} },
 		func(dir string) string { return "direnv allow " + dir }},
-	{[]string{"devenv.nix", "devenv.yaml", "devenv.lock"},
+	{"devenv", []string{"devenv.nix", "devenv.yaml", "devenv.lock"},
 		func(dir string) run.Cmd { return run.Cmd{Dir: dir, Name: "devenv", Args: []string{"allow"}} },
 		func(dir string) string { return "cd " + dir + " && devenv allow" }},
 }
@@ -276,6 +295,9 @@ func (r *Repo) envCheck(name string) (*HeldEnv, []envTool, error) {
 	var held HeldEnv
 	var inUse []envTool
 	for _, t := range envTools {
+		if !slices.Contains(r.Settings.Environment, t.name) {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(dir, t.files[0])); err != nil {
 			continue
 		}
@@ -460,14 +482,20 @@ func Deliver(store state.Store, h herdr.Herdr) error {
 	return nil
 }
 
-// SetPickup turns unattended pickup on or off for the repo. Turning it on
-// also registers the repo, which watchd only checks once ai-ws knows it.
-func (r *Repo) SetPickup(on bool) error {
+// SetPickup also registers the repo when turning pickup on: watchd only
+// checks repos Remit knows.
+func (r *Repo) SetPickup(on bool) (string, error) {
+	name, err := config.Register(r.ConfigDir(), r.Root, r.Name)
+	if err != nil {
+		return "", err
+	}
+	if err := config.SetValue(r.ConfigDir(), "pickup", on, name); err != nil {
+		return name, err
+	}
+	r.ConfigName = name
+	r.Settings.Pickup = on
 	if !on {
-		return r.JJ.SetRepoConfig("ai-ws.pickup", "")
+		return name, nil
 	}
-	if err := r.JJ.SetRepoConfig("ai-ws.pickup", "true"); err != nil {
-		return err
-	}
-	return r.Store.SaveRepo(r.Root)
+	return name, r.Store.SaveRepo(r.Root)
 }

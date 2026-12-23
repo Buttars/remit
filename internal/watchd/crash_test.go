@@ -240,7 +240,7 @@ func TestCrashSafeDeliver(t *testing.T) {
 		if err := e.Store.Enqueue(state.Message{Repo: e.Root, Name: "w1", Text: "hello"}); err != nil {
 			t.Fatal(err)
 		}
-		return e, &watchd.Daemon{R: e.Runner(), Store: e.Store}
+		return e, &watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}
 	}, func(e *testrepo.Env, d *watchd.Daemon) {
 		// The agent is idle again by the time a rerun delivers.
 		e.Tab("w1", "idle")
@@ -259,7 +259,7 @@ func TestCrashSafeLandQueued(t *testing.T) {
 		if err := e.Store.QueueLand(e.Root, "w1"); err != nil {
 			t.Fatal(err)
 		}
-		return e, &watchd.Daemon{R: e.Runner(), Store: e.Store}
+		return e, &watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}
 	}, func(_ *testrepo.Env, d *watchd.Daemon) { d.LandQueued() })
 }
 

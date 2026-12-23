@@ -39,12 +39,17 @@ type result struct {
 func invoke(t *testing.T, name string, args ...string) (result, string) {
 	t.Helper()
 	dir := t.TempDir()
+	return invokeIn(t, dir, name, args...), dir
+}
+
+func invokeIn(t *testing.T, dir, name string, args ...string) result {
+	t.Helper()
 	argv, _ := json.Marshal(args)
 	cmd := exec.Command(os.Args[0])
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "REMIT_TEST_ARGS="+string(argv), "REMIT_TEST_NAME="+name,
 		"XDG_STATE_HOME="+dir+"/state", "XDG_CONFIG_HOME="+dir+"/config",
-		"TD_MONITOR=", "REMIT_TASK=", "TD_TASK=")
+		"TD_MONITOR=", "REMIT_TASK=", "TD_TASK=", "REMIT_CONFIG_DIR=")
 	var out, errOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
@@ -55,7 +60,7 @@ func invoke(t *testing.T, name string, args ...string) (result, string) {
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	return r, dir
+	return r
 }
 
 func TestExitCodes(t *testing.T) {

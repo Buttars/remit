@@ -180,21 +180,22 @@ func TestDeliverWaitsForAgentToStart(t *testing.T) {
 func TestSetPickupRegistersRepo(t *testing.T) {
 	e := testrepo.New(t)
 	repo := e.Repo()
-	if err := repo.SetPickup(true); err != nil {
-		t.Fatal(err)
+	name, err := repo.SetPickup(true)
+	if err != nil || name != "proj" {
+		t.Fatalf("SetPickup = %q, %v", name, err)
 	}
-	if repo.JJ.Config("ai-ws.pickup") != "true" {
-		t.Fatal("pickup not set")
+	if s := e.Repo(); !s.Settings.Pickup || s.ConfigName != "proj" {
+		t.Fatalf("pickup not set for the repo: %+v", s.Settings)
 	}
 	if roots, _ := e.Store.Repos(); len(roots) != 1 {
 		t.Fatalf("Repos = %v, want the repo registered for watchd", roots)
 	}
 	for range 2 { // turning it off twice is fine
-		if err := repo.SetPickup(false); err != nil {
+		if _, err := repo.SetPickup(false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if repo.JJ.Config("ai-ws.pickup") != "" {
-		t.Fatal("pickup still set")
+	if e.Repo().Settings.Pickup {
+		t.Fatal("pickup still on")
 	}
 }

@@ -33,7 +33,7 @@ const (
 var stages = []string{stageRun, stageReview, stageLand, stageOperate, stageSession, stageTask}
 
 // groups are the nouns whose commands are two words.
-var groups = map[string]bool{"session": true, "task": true, "internal": true}
+var groups = map[string]bool{"session": true, "task": true, "internal": true, "config": true}
 
 var commands = []*command{
 	{name: "run", usage: "WORK [--on BOOKMARK] [--no-focus] [--force]", stage: stageRun,
@@ -43,8 +43,8 @@ var commands = []*command{
 
 A task without a bookmark gets workspace ../<repo>-NAME and bookmark NAME, a slug
 of its title (at most 30 characters, -2, -3 on collisions), and the label
-bookmark:NAME. A herdr tab opens there, running a session of $HERDR_AGENT
-(default claude) in the task's agent (remit help labels) with TD_TASK set, and
+bookmark:NAME. A herdr tab opens there, running a session of the harness
+(adapters.harness, default claude) in the task's agent (remit help labels) with TD_TASK set, and
 the session is told to work the task, naming the plan tasks to read. It builds
 on --on BOOKMARK, else trunk(), or the bookmark of a dependency still in review.
 When the workspace's dev shell is devenv without an .envrc, the session runs in
@@ -100,7 +100,7 @@ the session to fix it and hand off; then you run this command.
 
 It moves the bookmark forward over commits its session made past it, rebases it
 onto trunk(), then opens a PR and hands it to the session, or pushes it as trunk
-when the repo sets ai-ws.land=push. It waits while a bookmark below it is not on
+when the repo sets land = "push". It waits while a bookmark below it is not on
 trunk yet, and exits 0 saying so.`},
 	{name: "done", usage: "WORK", stage: stageLand,
 		summary: "remove one workspace and its tab",
@@ -137,23 +137,57 @@ dependency, a repo: label Remit doesn't know, dependencies on separate branches.
 Workspaces: an open PR with no session in its tab, a bookmark whose tasks are
 all closed but that has not landed, a stale workspace (bookmark gone, on trunk or
 merged, or no task and no tab), a dev shell Remit didn't allow because its
-.envrc or devenv files differ from trunk(). Config: config.json does not parse,
-$HERDR_AGENT or a configured harness Remit doesn't know (claude, opencode), an
-agent without settings for $HERDR_AGENT's harness, an invalid ai-ws.max-agents,
-a GitHub account it can't resolve or gh has no token for. State: a record that
-does not parse, which Remit skips, and watchd not running.
+.envrc or devenv files differ from trunk(). Config: a file that doesn't parse
+(with its line), an unknown key (with the closest known one), a key at a layer
+that doesn't have it, a value of the wrong type or out of range, an adapter
+Remit doesn't know or a seam with none selected, a registered repo without a
+path, whose path is missing or that shares one, an agent with settings for
+another harness but not the active one, a GitHub account it can't resolve or gh
+has no token for, and what is left of the old model: ai-ws.* jj keys,
+~/.config/ai-ws/config.json, HERDR_AGENT, AI_WS_* and td hooks running ai-ws or
+td-review. A local.toml value that overrides config.toml's is reported as a
+note. State: a record that does not parse, which Remit skips, and watchd not
+running.
 
-It changes nothing, and exits 1 when it finds anything. --json prints
-{context: {repo, adapters, account, version}, findings: [{kind, subject,
-message, fix}]}.`},
+It changes nothing, and exits 1 when it finds anything but notes. It runs when
+the config doesn't parse. --json prints {context: {repo, adapters, account,
+version}, findings: [{kind, subject, message, fix, info}]}, info true on a note.`},
+	{name: "config show", usage: "[--repo NAME] [--json]", stage: stageOperate,
+		summary: "the effective settings, each with the layer it came from",
+		flags:   flags{"--repo": true, "--json": false}, max: 0, raw: true, run: configShowCmd,
+		detail: `Shows the settings of repo NAME, or of the registered repo it runs in, else the
+global ones. A value local.toml sets over config.toml's says so. Runs when the
+config doesn't parse, leaving out the file that doesn't. remit help config lists
+the keys. --json prints {dir, repo, repos, settings: [{key, value, layer,
+overrides, note}]}.`},
+	{name: "config get", usage: "KEY [--repo NAME]", stage: stageOperate,
+		summary: "print one setting's effective value",
+		flags:   flags{"--repo": true}, min: 1, max: 1, raw: true, run: configGetCmd,
+		detail: `For repo NAME, or the registered repo it runs in, else globally. A list prints
+as TOML. An unset key without a default prints nothing, and says on stderr what
+that means.`},
+	{name: "config set", usage: "KEY VALUE [--repo NAME]", stage: stageOperate,
+		summary: "set one setting in local.toml",
+		flags:   flags{"--repo": true}, min: 2, max: 2, raw: true, run: configSetCmd,
+		detail: `Writes local.toml, never config.toml, globally or with --repo NAME in
+[repos.NAME]. NAME needs a path first: remit config set path /abs --repo NAME.
+VALUE is read as the key's type: true or false, a whole number, a duration such
+as 30s, or a list as a TOML array or comma-separated. A key Remit doesn't know,
+one the layer doesn't have, or a value out of range is refused. It prints the
+value the key now resolves to, which a narrower layer may still override.`},
+	{name: "config unset", usage: "KEY [--repo NAME]", stage: stageOperate,
+		summary: "remove one setting from local.toml",
+		flags:   flags{"--repo": true}, min: 1, max: 1, raw: true, run: configUnsetCmd,
+		detail: `Refused when local.toml doesn't set KEY at that layer; a key config.toml sets is
+changed there. It prints the value the key now resolves to.`},
 	{name: "log", usage: "[-f]", stage: stageOperate,
 		summary: "print the debug log, or follow it with -f",
-		flags:   flags{"-f": false}, max: 0, raw: true, run: logCmd,
+		flags:   flags{"-f": false}, max: 0, run: logCmd,
 		detail: `Every remit run with its outcome, notifications, messages queued
 for and delivered to sessions, and the errors watchd carries on past.`},
 	{name: "watchd", usage: "", stage: stageOperate,
 		summary: "run the background service (normally started for you)",
-		max:     0, raw: true, run: watchdCmd,
+		max:     0, run: watchdCmd,
 		detail: `Landing needs it: approval queues a bookmark and watchd lands it. In every repo
 Remit knows, it also returns a rejected task's review comments to its session,
 blocks a task whose session is gone ("agent gone") or whose stacked bookmark a
@@ -316,10 +350,10 @@ HOW IT FITS TOGETHER
 
 AGENTS (agent:NAME)
   Each task's session starts in one agent: the one its agent:NAME label names,
-  else plan for an epic and build for anything else. ai.ws.agents (Nix) says
-  how each harness starts it: claude gets the listed arguments
-  (--permission-mode plan), and an opencode session is created in the agent and
-  then opened, since opencode has no flag for it. A default agent with no
+  else plan for an epic and build for anything else. adapter.HARNESS.agents
+  says how each harness starts it: claude gets the listed args
+  (--permission-mode plan), and an opencode session is created in the agent
+  and then opened, since opencode has no flag for it. A default agent with no
   settings for the harness starts the harness as it is; a named one that is
   missing is refused, as is more than one agent: label. Validate sessions start
   in validate, or the harness as it is without settings for it.
@@ -337,7 +371,7 @@ VALIDATION (validate)
   session ends it with remit task verdict pass or fail. Either way the
   validating label comes off, and the workspace, tab and bookmark go once the
   session is idle. A session gone without a verdict is replaced; each review is
-  validated once. Validate sessions count against ai-ws.max-agents.
+  validated once. Validate sessions count against max-sessions.
   remit approve warns before approving a validating task, but approves it.
 
   Every epic is validated, against its acceptance criteria, once all its tasks
@@ -368,38 +402,61 @@ const configHelp = `SETUP, ON EACH MACHINE
   3. Log gh in to every GitHub account you use (gh auth login; gh auth status
      lists them).
 
-SETTINGS (jj config set --repo KEY VALUE, or --user for every repo)
-  Remit reads them with jj config get, so a repo's value overrides the user's.
-  ai-ws.land = push        push to trunk instead of opening a PR (default: pr)
-  ai-ws.pickup = true      let watchd start sessions on tasks on its own
-                           (default: off); set it with remit pickup on, which
-                           also registers the repo; set per user, it applies
-                           only in repos Remit already knows
-  ai-ws.herdr-workspace = LABEL
-                           open every new session tab in the herdr workspace
-                           labelled LABEL, creating it when missing (default:
-                           the workspace remit runs in, else the focused one)
-  ai-ws.max-agents = N     most sessions watchd keeps working on the repo's
-                           tasks (default 2), validate sessions included;
-                           sessions waiting on a blocked or in-review task stay
-                           open but don't count
-  ai-ws.github-login = L   handle the repo as GitHub account L. Otherwise the
-                           account comes from jj's user.email when it is a GitHub
-                           noreply address (ID+LOGIN@users.noreply.github.com),
-                           else from the account the push remote's SSH key
-                           belongs to.
+SETTINGS
+  In $XDG_CONFIG_HOME/remit/ ($REMIT_CONFIG_DIR instead, when set), as TOML.
+  config.toml is yours, written by hand or by Nix. local.toml is written by
+  remit config set and unset and remit pickup, and overrides config.toml.
+  A [repos.NAME] table, with the repo's absolute path, holds one repo's own
+  settings, which override the global ones. Narrowest wins:
+    defaults, config.toml, local.toml, config.toml [repos.NAME],
+    local.toml [repos.NAME], then the task's labels (remit help labels)
+  remit config show lists what applies, and where each value came from. A file
+  that doesn't parse stops every command but doctor and config.
+
+  adapters.harness = "claude"      the harness sessions run: claude or opencode
+  adapters.environment = ["direnv", "devenv"]
+                                   the dev shells allowed in new workspaces
+  adapters.tasks, .multiplexer, .forge
+                                   td, herdr, github: the only adapters so far
+  [adapter.claude.agents]          how the harness starts a session in each
+  plan = { args = ["--permission-mode", "plan"] }
+                                   agent; an agent is configured when the
+  [adapter.opencode.agents]        active harness has an entry. opencode
+  plan = { agent = "plan" }        creates the session in agent, then opens it
+  adapter.herdr.workspace = "L"    open session tabs in the herdr workspace
+                                   labelled L, creating it when missing
+                                   (default: the one remit runs in, else the
+                                   focused one)
+  adapter.github.login = "L"       handle the repo as GitHub account L. Otherwise
+                                   the account comes from jj's user.email when it
+                                   is a GitHub noreply address, else from the
+                                   account the push remote's SSH key belongs to
+  watchd.check-interval = "30s"    how often watchd checks tasks and sessions:
+                                   pickup, rejections, gone sessions, conflicts
+  watchd.poll-interval = "120s"    how often watchd polls GitHub and prunes
+  land = "pr"                      or "push": push to trunk instead of a PR
+  pickup = false                   let watchd start sessions on tasks on its own;
+                                   remit pickup on sets it for the repo, and
+                                   registers it. It applies only in repos
+                                   Remit knows
+  max-sessions = 2                 most sessions watchd keeps working on a
+                                   repo's tasks, validate sessions included;
+                                   sessions on a blocked or in-review task
+                                   stay open but don't count
+  [repos.NAME] path = "/abs/path"  a registered repo, and its own settings
+
+  Every key but the adapter.HARNESS.agents and watchd ones can be set per repo.
+  ai-ws.* jj keys, ~/.config/ai-ws/config.json, HERDR_AGENT and AI_WS_* no
+  longer configure anything; remit doctor names each one left, and its setting.
 
 ENVIRONMENT
-  HERDR_AGENT              the harness sessions run (claude, opencode; default
-                           claude)
-  AI_WS_CHECK_INTERVAL     watchd: seconds between task and session checks:
-                           pickup, rejections, gone sessions, conflicts
-                           (default 30)
-  AI_WS_WATCH_INTERVAL     watchd: seconds between GitHub polls and prunes
-                           (default 120)
-
+  These describe the call rather than configure Remit:
+  REMIT_TASK, TD_TASK      the task a session's commands act on
+  TD_MONITOR               set by td monitor: a failure waits for Enter
+  HERDR_ACTIVE_WORKSPACE_ID  the herdr workspace new tabs open in by default
 FILES
-  ~/.config/ai-ws/config.json     written by home-manager (agents)
+  ~/.config/remit/config.toml    your settings; Remit only reads it
+  ~/.config/remit/local.toml     written by remit config set and remit pickup
   ~/.local/state/ai-ws/           followed PRs, waiting bookmarks, queued
                                   messages, locks, cached account lookups
   ~/.local/state/ai-ws/ai-ws.log  the debug log (trimmed past 1 MB)

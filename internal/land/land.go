@@ -1,5 +1,5 @@
 // Package land moves a workspace bookmark onto trunk: rebase, then a PR (the
-// default) or a direct push when the repo sets `ai-ws.land = push`.
+// default) or a direct push when the repo sets `land = "push"`.
 package land
 
 import (
@@ -36,7 +36,7 @@ func New(r run.Runner, repo *ws.Repo, login string) (*Lander, error) {
 	x := identity.Resolver{R: r, Store: repo.Store}
 	if login == "" {
 		var err error
-		if login, err = x.Login(repo.JJ); err != nil {
+		if login, err = x.Login(repo.JJ, repo.Settings.GithubLogin); err != nil {
 			return nil, err
 		}
 	}
@@ -168,7 +168,7 @@ func (l *Lander) Land(name string) error {
 		l.ask(name, "not landed: "+err.Error()+"; fix it, then run 'remit land "+name+"'")
 		return ErrNotLanded
 	}
-	push := r.JJ.Config("ai-ws.land") == "push"
+	push := r.Settings.Land == "push"
 	if !push {
 		if done, err := l.alreadyInReview(name); err != nil || done {
 			return err

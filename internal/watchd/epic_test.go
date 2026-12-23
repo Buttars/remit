@@ -38,7 +38,7 @@ func epicEnv(t *testing.T) (*testrepo.Env, *watchd.Daemon) {
 	epic := spec("td-e", "Epic", "open", "P2")
 	epic.Type = "epic"
 	e.Tasks = []td.Task{epic, child("td-1", "in_review", "a"), child("td-2", "in_progress", "b")}
-	return e, &watchd.Daemon{R: e.Runner(), Store: e.Store}
+	return e, &watchd.Daemon{R: e.Runner(), Store: e.Store, Config: e.Config}
 }
 
 func setStatus(e *testrepo.Env, id, status string) {
