@@ -14,6 +14,7 @@ Status:
 - **redesign**: stays, but its shape changes. Command names, config keys and
   state belong to the CLI, config and state designs in `docs/design/`.
 - **cut**: removed.
+- **new**: not in ai-ws; added by Remit.
 
 Goals and principles are referred to by name: _many agents_, _intent and
 judgement_, _keep moving_ (ADR-0001), _swappable tools_, _nothing stops
@@ -108,6 +109,7 @@ silently_, _contract ships_, _one source of truth_, _one pattern_.
 | ------------------------------------------------------------------- | -------- | ---------------------- | -------------------------------------------------- |
 | `ai-ws status`: what is running                                     | redesign | many agents            | State only, flags move to `doctor`; gains `--json` |
 | `ai-ws whoami`                                                      | merge    | —                      | Into `doctor`                                      |
+| `remit --version` and the version in the `doctor` header            | new      | nothing stops silently | Built in from the release tag (versioning design)  |
 | `ai-ws pickup on\|off`                                              | keep     | many agents            |                                                    |
 | `ai-ws watchd`                                                      | keep     | many agents            | Required for landing                               |
 | `ai-ws log [-f]` and the debug log                                  | keep     | nothing stops silently | Must include watchd's own errors                   |
