@@ -53,11 +53,11 @@ func TestFailing(t *testing.T) {
 }
 
 func TestCreateParsesURL(t *testing.T) {
-	pr, err := GH{R: fixed("Creating pull request for b into master\n\nhttps://github.com/o/r/pull/42\n")}.Create("b", "master")
+	pr, err := GH{R: fixed("Creating pull request for b into master\n\nhttps://github.com/o/r/pull/42\n")}.Create("b", "master", "t")
 	if err != nil || pr.Number != 42 || pr.URL != "https://github.com/o/r/pull/42" {
 		t.Fatalf("pr = %+v, err = %v", pr, err)
 	}
-	if _, err := (GH{R: fixed("nothing useful\n")}).Create("b", "master"); err == nil {
+	if _, err := (GH{R: fixed("nothing useful\n")}).Create("b", "master", "t"); err == nil {
 		t.Fatal("Create accepted output without a URL")
 	}
 }

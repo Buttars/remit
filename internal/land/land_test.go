@@ -70,6 +70,25 @@ func TestPRKeepsAgentAndIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestPRTitledWithOldestCommit(t *testing.T) {
+	e := testrepo.New(t)
+	e.Workspace("w1", "master", "w1.txt", "one\n")
+	e.Commit("w1", "more.txt", "two\n")
+	e.Commit("w1", "last.txt", "three\n")
+	e.Sh(e.WS("w1"), "jj", "bookmark", "set", "w1", "-r", "@-")
+	e.Tab("w1", "idle")
+
+	if err := lander(e).Land("w1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.PRs) != 1 || e.PRs[1].Title != "w1 work" {
+		t.Fatalf("PRs = %+v, want one titled %q", e.PRs, "w1 work")
+	}
+	if created := e.Called("gh", "pr create"); len(created) != 1 || !strings.Contains(created[0], "--fill") {
+		t.Fatalf("pr create calls = %v, want one with --fill for the commit-list body", created)
+	}
+}
+
 func TestPushRemovesWorkspaceOnce(t *testing.T) {
 	e := testrepo.New(t)
 	e.Set("land", "push")

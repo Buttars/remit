@@ -27,6 +27,7 @@ type FakePR struct {
 	Branch    string
 	State     string
 	Head      string
+	Title     string
 	Mergeable string // MERGEABLE when empty
 	Reviews   []map[string]any
 	Comments  []map[string]any
@@ -403,7 +404,11 @@ func (e *Env) gh(args []string) (string, error) {
 		return string(data), err
 	case args[0] == "pr" && args[1] == "create":
 		n := len(e.PRs) + 1
-		e.PRs[n] = &FakePR{Number: n, Branch: args[3], State: "OPEN", Head: e.RemoteHead(args[3])}
+		title := ""
+		if i := slices.Index(args, "--title"); i >= 0 {
+			title = args[i+1]
+		}
+		e.PRs[n] = &FakePR{Number: n, Branch: args[3], State: "OPEN", Head: e.RemoteHead(args[3]), Title: title}
 		return "Creating pull request\n" + url(n) + "\n", nil
 	case args[0] == "pr" && args[1] == "view":
 		n, _ := strconv.Atoi(args[2])

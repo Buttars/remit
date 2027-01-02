@@ -94,9 +94,16 @@ func (g GH) PRForHead(branch, commit string) (*PR, error) {
 	return nil, nil
 }
 
-// Create opens a PR for head against base and returns it.
-func (g GH) Create(head, base string) (*PR, error) {
-	out, err := g.out("pr", "create", "--head", head, "--base", base, "--fill")
+// Create opens a PR for head against base titled title, or as gh titles it
+// when title is empty, and returns it. The body lists the commits.
+func (g GH) Create(head, base, title string) (*PR, error) {
+	args := []string{"pr", "create", "--head", head, "--base", base}
+	// --fill with --title keeps --fill's commit-list body; --fill-first
+	// would replace it with the first commit's body.
+	if title != "" {
+		args = append(args, "--title", title)
+	}
+	out, err := g.out(append(args, "--fill")...)
 	if err != nil {
 		return nil, err
 	}

@@ -175,6 +175,17 @@ func (j JJ) ChangeID(rev string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
+// OldestSubject returns the first line of the description of the oldest
+// commit in revset, or "" when revset is empty.
+func (j JJ) OldestSubject(revset string) (string, error) {
+	out, err := j.out("log", "--no-graph", "--ignore-working-copy", "-r", revset, "-T", `description.first_line() ++ "\n"`)
+	if err != nil {
+		return "", err
+	}
+	subjects := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	return strings.TrimSpace(subjects[len(subjects)-1]), nil
+}
+
 func (j JJ) Edit(rev string) error { return j.show("edit", rev) }
 
 func (j JJ) Abandon(rev string) error { return j.show("abandon", rev) }

@@ -282,7 +282,11 @@ func (l *Lander) openPR(name, trunk, remote string) error {
 	}
 	pr, err := l.GH.PRForHead(name, head[0])
 	if err == nil && (pr == nil || pr.State != "OPEN") {
-		pr, err = l.GH.Create(name, trunk)
+		var title string
+		title, err = r.JJ.OldestSubject("trunk().." + jj.Bookmark(name))
+		if err == nil {
+			pr, err = l.GH.Create(name, trunk, title)
+		}
 	}
 	if err != nil {
 		l.ask(name, "pushed, but opening the PR failed: "+err.Error()+"; run 'remit land "+name+"' to retry")
