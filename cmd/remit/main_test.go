@@ -143,6 +143,16 @@ func TestHelpListsCommandsByStage(t *testing.T) {
 	}
 }
 
+func TestVersion(t *testing.T) {
+	r, dir := invoke(t, "remit", "--version")
+	if r.code != 0 || r.stdout != "remit dev\n" || r.stderr != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want 0, \"remit dev\\n\"", r.code, r.stdout, r.stderr)
+	}
+	if _, err := os.Stat(dir + "/state"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("--version left state behind: %v", err)
+	}
+}
+
 func TestParse(t *testing.T) {
 	spec := flags{"--on": true, "--no-focus": false, "-m": true}
 	cases := []struct {

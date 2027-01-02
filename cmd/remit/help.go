@@ -241,6 +241,10 @@ func lookup(args []string) (*command, []string, error) {
 	if args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		return nil, nil, printHelp(args[1:])
 	}
+	if args[0] == "--version" {
+		fmt.Println("remit", version)
+		return nil, nil, nil
+	}
 	name, n := args[0], 1
 	if groups[name] {
 		if len(args) < 2 {
@@ -311,6 +315,7 @@ Free text goes in -m TEXT, or -m - to read it from stdin.
 remit help COMMAND    one command in full
 remit help config     setup, settings, intervals and files
 remit help labels     the labels Remit reads and sets, validation and pickup
+remit --version       the version
 
 ai-ws runs the same commands for one more release, and prints the remit
 command to use instead.
