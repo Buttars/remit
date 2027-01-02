@@ -102,6 +102,9 @@ will follow semver once the first one ships.
 
 ### Fixed
 
+- A PR remit opens for a bookmark with several commits is titled with its
+  oldest commit's subject, as a single-commit PR already was, instead of the
+  bookmark name. Its body still lists the commits.
 - A bookmark whose commits change no files, as a task that only changed td
   leaves it, lands as a no-op: no push or PR, its bookmark and workspace go,
   and the bookmarks stacked on it land. It used to fail to push forever.

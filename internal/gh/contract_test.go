@@ -29,7 +29,7 @@ func runContract(t *testing.T, w world) {
 	if pr, err := g.PRForHead(branch, head); err != nil || pr != nil {
 		t.Fatalf("PRForHead before create = %+v, %v", pr, err)
 	}
-	created, err := g.Create(branch, w.Base())
+	created, err := g.Create(branch, w.Base(), "remit contract "+branch)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
