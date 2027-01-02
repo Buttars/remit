@@ -84,7 +84,8 @@ command that reinstalls it.
 
 ## From today
 
-- The binary has no version. `package.nix` says 0.1.0 and nothing reads it.
+- The version comes from `package.nix`, not a release tag: there are no
+  release builds yet. A build without it (`go build`) says `dev`.
 - State has a `version` file and the migration runner, but no migrations yet:
   the layout is version 0.
 - `config.json` has no schema checks: unknown fields are silently ignored.

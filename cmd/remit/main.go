@@ -32,12 +32,13 @@ import (
 	"github.com/Buttars/kybern/internal/ws"
 )
 
-// version is the release version doctor shows.
-var version = "dev"
-
 func main() {
 	os.Exit(Main(filepath.Base(os.Args[0]), os.Args[1:]))
 }
+
+// version is the release version --version and doctor show, set at build time:
+// -ldflags "-X main.version=V" (package.nix).
+var version = "dev"
 
 // errQuiet fails a command whose output already said why.
 var errQuiet = errors.New("quiet failure")

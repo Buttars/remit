@@ -14,6 +14,7 @@ will follow semver once the first one ships.
   service restarts it on the new binary.
 - `remit config show`, `get`, `set` and `unset` read and change settings,
   showing the layer each value comes from.
+- `remit --version` prints the version.
 - `remit run` adopts a task started with td directly, outside a workspace: it
   gets a workspace and session as usual, and a comment naming the session that
   had started it. Refused while the main checkout has uncommitted changes.
